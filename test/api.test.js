@@ -44,7 +44,7 @@ check('no meeting that day: says so', /There's no City Council meeting on 2026-1
 const code = () => (g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/) || [])[1];
 check('a bad email: "That doesn\'t look like an email address."', api('askCode', { email: 'nope' }).error === 'That doesn\'t look like an email address.', null);
 const a1 = api('askCode', { email: 'Ana@Example.org' });
-check('a code is emailed, from "MCEW", good for 15 minutes', a1.ok && g.__mail.length === 1 && g.__mail[0].to === 'ana@example.org' && g.__mail[0].name === 'MCEW' && /^\d{6}$/.test(code()), g.__mail[0]);
+check('a code is emailed (from your own address, with no SEND_FROM), good for 15 minutes', a1.ok && g.__mail.length === 1 && g.__mail[0].to === 'ana@example.org' && g.__mail[0].from === '' && /^\d{6}$/.test(code()) && /It works for 15 minutes/.test(g.__mail[0].body), g.__mail[0]);
 check('the wrong code: "That isn\'t the code we sent."', api('verify', { email: 'ana@example.org', code: '000000' }).error === 'That isn\'t the code we sent.', null);
 const v1 = api('verify', { email: 'ana@example.org', code: code() }).data;
 check('the right code, the first time: it asks for a name', v1.needName === true, v1);
@@ -64,16 +64,14 @@ api('askCode', { email: 'cal@example.org' });
 const c1 = code();
 for (let i = 0; i < 5; i++) api('verify', { email: 'cal@example.org', code: '999999' });
 check('five wrong tries: even the right code is refused', /Too many tries/.test(api('verify', { email: 'cal@example.org', code: c1, name: 'Cal' }).error), null);
-// Codes from Help A Brother Out's address: a "Send mail as" address in the owner's Gmail.
-g.LOCAL.SEND_FROM = 'Sender@Example.org';
-check('SEND_FROM set but not a Send mail as address yet: setup says so', /Codes can't go out yet: sender@example\.org isn't a "Send mail as" address/.test(g.setup()), g.setup());
+// Codes from Help A Brother Out's address, the way the litter app sends.
+g.LOCAL.SEND_FROM = 'sender@example.org';
+check('SEND_FROM set: setup says codes go out from it', /Codes go out from sender@example\.org, as the litter app's do\./.test(g.setup()), g.setup());
 g.__clock(NOW + 40 * 6e4);
-const n0 = g.__mail.length;
-check('…and a code isn\'t sent from your own address instead: the page is told it can\'t send yet', /can't send sign-in codes yet/.test(api('askCode', { email: 'dee@example.org' }).error) && g.__mail.length === n0, null);
-g.__aliases.push('sender@example.org');
-check('once it is, setup says codes go out from it', /Codes go out from sender@example\.org\./.test(g.setup()), g.setup());
 api('askCode', { email: 'dee@example.org' });
-check('…and the code is sent from it, named MCEW', g.__mail[g.__mail.length - 1].from === 'sender@example.org' && g.__mail[g.__mail.length - 1].name === 'MCEW', g.__mail[g.__mail.length - 1]);
+const last = g.__mail[g.__mail.length - 1];
+check('…and the code is sent from it, as Help A Brother Out Foundation, to the one who asked', last.from === 'Help A Brother Out Foundation <sender@example.org>' && last.to === 'dee@example.org' && last.who === 'me' &&
+  /^Your MCEW sign-in code: \d{6}$/.test(last.subject) && /It works for 15 minutes\./.test(last.body), last);
 check('me: signed in, or not', api('me', { token: ana }).data.me.name === 'Ana A.' && api('me', { token: 'nonsense' }).data.me === null, null);
 
 // Comments.

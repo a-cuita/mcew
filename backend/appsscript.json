@@ -1,10 +1,19 @@
 {
   "timeZone": "America/Chicago",
+  "dependencies": {
+    "enabledAdvancedServices": [
+      {
+        "userSymbol": "Gmail",
+        "serviceId": "gmail",
+        "version": "v1"
+      }
+    ]
+  },
   "exceptionLogging": "STACKDRIVER",
   "runtimeVersion": "V8",
   "oauthScopes": [
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://mail.google.com/"
+    "https://www.googleapis.com/auth/gmail.send"
   ],
   "webapp": {
     "executeAs": "USER_DEPLOYING",

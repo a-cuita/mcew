@@ -36,7 +36,7 @@ function book(id, name) {
 
 function load({ now = Date.now(), local = {} } = {}) {
   let clock = now;
-  const books = {}, props = {}, cache = {}, mail = [], aliases = [];
+  const books = {}, props = {}, cache = {}, mail = [];
   const RealDate = Date;
   class FakeDate extends RealDate {
     constructor(...a) { super(...(a.length ? a : [clock])); }
@@ -53,12 +53,20 @@ function load({ now = Date.now(), local = {} } = {}) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
     CacheService: { getScriptCache: () => ({ get: k => (cache[k] && cache[k].until > clock ? cache[k].v : null), put: (k, v, s) => { cache[k] = { v, until: clock + s * 1000 }; } }) },
     LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
-    GmailApp: { sendEmail: (to, subject, body, o) => mail.push(Object.assign({ to, subject, body }, o || {})), getAliases: () => aliases.slice() },
+    // Gmail's API, as the backend sends through it: the raw message read back into from, to, subject and body.
+    Gmail: { Users: { Messages: { send: (msg, who) => {
+      const mime = Buffer.from(msg.raw, 'base64url').toString('utf8'), [head, ...rest] = mime.split('\r\n\r\n');
+      const h = n => ((head.split('\r\n').find(l => l.startsWith(n + ': ')) || '').slice(n.length + 2));
+      const word = v => v.replace(/=\?UTF-8\?B\?([^?]+)\?=/g, (m, x) => Buffer.from(x, 'base64').toString('utf8'));
+      mail.push({ who, raw: mime, from: word(h('From')), to: h('To'), subject: word(h('Subject')), body: Buffer.from(rest.join('').replace(/\s+/g, ''), 'base64').toString('utf8') });
+    } } } },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ s, setMimeType() { return this; } }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
       computeDigest: (alg, s) => [...crypto.createHash('sha256').update(String(s), 'utf8').digest()].map(b => (b > 127 ? b - 256 : b)),
       getUuid: () => crypto.randomUUID(),
+      base64Encode: (t) => Buffer.from(String(t), 'utf8').toString('base64'),
+      base64EncodeWebSafe: (t) => Buffer.from(String(t), 'utf8').toString('base64url'),
       formatDate: (d, tz, fmt) => {
         const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
           .formatToParts(d).map(x => [x.type, x.value]));
@@ -71,7 +79,7 @@ function load({ now = Date.now(), local = {} } = {}) {
   fs.readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'Local.js' && f !== 'Local.example.js').sort()
     .forEach(f => vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f }));
   // The test's own handles.
-  ctx.__books = books; ctx.__props = props; ctx.__mail = mail; ctx.__aliases = aliases;
+  ctx.__books = books; ctx.__props = props; ctx.__mail = mail;
   ctx.__clock = ms => { clock = ms; };
   ctx.__tracker = (id, rows) => { const b = (books[id] = book(id, 'tracker')); const sh = b.insertSheet('Master Docket Tracker'); sh.data = rows.map(r => r.slice()); return b; };
   ctx.__api = (action, body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ action }, body || {})) } }).s);

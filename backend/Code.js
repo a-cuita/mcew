@@ -64,10 +64,8 @@ function setup() {
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('MCEW Public — community');
   if (!id) props.setProperty('COMMUNITY_SHEET_ID', ss.getId());
   Object.keys(TAB).forEach(function (k) { tab_(ss, TAB[k]); });
-  var items = docket_(true), from = String(local_().SEND_FROM || '').trim().toLowerCase();
-  var sends = !from ? 'Codes go out from your own address: SEND_FROM isn\'t set.'
-    : GmailApp.getAliases().map(function (a) { return String(a).toLowerCase(); }).indexOf(from) !== -1 ? 'Codes go out from ' + from + '.'
-    : 'Codes can\'t go out yet: ' + from + ' isn\'t a "Send mail as" address in this Gmail.';
+  var items = docket_(true), from = String(local_().SEND_FROM || '').trim();
+  var sends = from ? 'Codes go out from ' + from + ', as the litter app\'s do.' : 'Codes go out from your own address: SEND_FROM isn\'t set.';
   return 'Community Sheet: ' + ss.getUrl() + ' · the docket reads ' + items.length + ' items at ' + BODIES.join(', ') + '. ' + sends;
 }
 
@@ -223,17 +221,16 @@ function verify_(req) {
     return { token: token, me: meOut_(a) };
   });
 }
-// Codes go out from Help A Brother Out's address (LOCAL.SEND_FROM), a "Send mail as" address in the
-// owner's Gmail (Jeremy's (a), Dec 3). With none set, from the owner's own address; with one set that
-// isn't a "Send mail as" address yet, the site says it can't send rather than using the owner's.
+// Codes go out from Help A Brother Out's address (LOCAL.SEND_FROM), the way the litter app sends its
+// own: through Gmail's API as the owner, from one of the owner's "Send mail as" addresses, which needs
+// only Gmail's send permission. With no SEND_FROM, from the owner's own address.
 function mail_(to, subject, body) {
-  var from = String(local_().SEND_FROM || '').trim().toLowerCase(), opts = { name: 'MCEW' };
-  if (from) {
-    var ok = GmailApp.getAliases().map(function (a) { return String(a).toLowerCase(); }).indexOf(from) !== -1;
-    if (!ok) throw new Error('The site can\'t send sign-in codes yet. Please try again later.');
-    opts.from = from;
-  }
-  GmailApp.sendEmail(to, subject, body, opts);
+  var from = String(local_().SEND_FROM || '').trim();
+  var word = function (t) { return '=?UTF-8?B?' + Utilities.base64Encode(t, Utilities.Charset.UTF_8) + '?='; };
+  var mime = (from ? ['From: ' + word('Help A Brother Out Foundation') + ' <' + from + '>'] : []).concat([
+    'To: ' + to, 'Subject: ' + word(subject), 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
+    Utilities.base64Encode(body, Utilities.Charset.UTF_8).replace(/(.{76})/g, '$1\r\n'), '']).join('\r\n');
+  Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
 }
 function me_(req) { return { me: meOut_(accountOf_(req.token, false)) }; }
 function signOut_(req) {
