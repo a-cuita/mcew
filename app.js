@@ -5,6 +5,7 @@
   'use strict';
   var BODIES = { 'City Council': { abbr: 'CC', cls: 'cc', slug: 'city-council' }, 'Planning Commission': { abbr: 'PC', cls: 'pc', slug: 'planning-commission' },
     'Board of Adjustment': { abbr: 'BOA', cls: 'boa', slug: 'board-of-adjustment' } };
+  var EV = { abbr: 'EV', cls: 'ev', name: 'Other events' };   // an admin's other events (|S9-P16)
   var REACTIONS = ['👍', '❤️', '‼️'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var state = { token: store('get', 'mcew-token') || '', me: null, meetings: null, month: null, open: {}, replyTo: {}, focus: '' };
@@ -52,6 +53,15 @@
     return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   }
   function bodyBySlug(slug) { for (var b in BODIES) if (BODIES[b].slug === slug) return b; return ''; }
+  // 17:00 → 5:00 PM
+  function clock(t) {
+    var m = /^(\d\d):(\d\d)$/.exec(t || '');
+    if (!m) return '';
+    var h = Number(m[1]);
+    return ((h + 11) % 12 + 1) + ':' + m[2] + (h < 12 ? ' AM' : ' PM');
+  }
+  function hrefOf(x) { return x.body === 'Event' ? '#/e/' + x.id : '#/m/' + x.date + '/' + BODIES[x.body].slug; }
+  function look(x) { return x.body === 'Event' ? EV : BODIES[x.body]; }
 
   /* ── The backend ── */
   function api(action, body) {
@@ -129,6 +139,7 @@
     if (e.key !== 'Escape') return;
     if (!$('signin').hidden) closeSignIn();
     if (!$('invite').hidden) closeInvite();
+    if (!$('entry').hidden) closeEntry();
   });
 
   /* ── Inviting people, for an admin ── */
@@ -161,7 +172,13 @@
     intro.appendChild(el('p', 'muted', 'Open a meeting to see its agenda, each item on its own, and talk about the items with your neighbours.'));
     var legend = el('div', 'legend');
     Object.keys(BODIES).forEach(function (b) { var s = el('span', 'tag ' + BODIES[b].cls, b); legend.appendChild(s); });
+    legend.appendChild(el('span', 'tag ' + EV.cls, EV.name));
     intro.appendChild(legend);
+    if (state.me && state.me.admin) {
+      var add = el('div', 'row');
+      add.appendChild(button('Add to the calendar', 'small', function () { openEntry(null); }));
+      intro.appendChild(add);
+    }
     v.appendChild(intro);
     var cal = el('section', 'card'), list = el('section', 'card');
     v.appendChild(cal); v.appendChild(list);
@@ -192,9 +209,11 @@
       var key = iso(new Date(m.getFullYear(), m.getMonth(), d)), cell = el('div', 'day' + (key === today ? ' today' : ''));
       cell.appendChild(el('span', 'num', String(d)));
       ms.filter(function (x) { return x.date === key; }).forEach(function (x) {
-        var b = BODIES[x.body], chip = button(b.abbr, 'chip ' + b.cls, function () { location.hash = '#/m/' + x.date + '/' + b.slug; });
-        chip.title = x.body + ': ' + x.items + ' item' + (x.items === 1 ? '' : 's');
-        chip.setAttribute('aria-label', x.body + ', ' + longDay(x.date) + ', ' + x.items + ' items');
+        var b = look(x), chip = button(b.abbr, 'chip ' + b.cls + (x.pending ? ' pending' : ''), function () { location.hash = hrefOf(x); });
+        var says = x.body === 'Event' ? x.title + (x.time ? ', ' + clock(x.time) : '') :
+          x.body + (x.time ? ', ' + clock(x.time) : '') + ': ' + (x.pending ? 'agenda not posted yet' : x.items + ' item' + (x.items === 1 ? '' : 's'));
+        chip.title = says;
+        chip.setAttribute('aria-label', says + ', ' + longDay(x.date));
         cell.appendChild(chip);
       });
       grid.appendChild(cell);
@@ -202,12 +221,17 @@
     box.appendChild(grid);
   }
   function meetingRow(x) {
-    var b = BODIES[x.body], a = el('a', 'mrow');
-    a.href = '#/m/' + x.date + '/' + b.slug;
+    var b = look(x), a = el('a', 'mrow');
+    a.href = hrefOf(x);
     a.appendChild(el('span', 'tag ' + b.cls, b.abbr));
     var t = el('span', 'mtext');
-    t.appendChild(el('strong', null, x.body));
-    t.appendChild(el('span', 'muted', shortDay(x.date) + ' · ' + x.items + ' item' + (x.items === 1 ? '' : 's') + (x.comments ? ' · 💬 ' + x.comments : '')));
+    t.appendChild(el('strong', null, x.body === 'Event' ? x.title : x.body));
+    var bits = [shortDay(x.date)];
+    if (x.time) bits.push(clock(x.time));
+    if (x.body === 'Event') { if (x.place) bits.push(x.place); }
+    else bits.push(x.pending ? 'agenda not posted yet' : x.items + ' item' + (x.items === 1 ? '' : 's'));
+    if (x.comments) bits.push('💬 ' + x.comments);
+    t.appendChild(el('span', 'muted', bits.join(' · ')));
     a.appendChild(t);
     return a;
   }
@@ -239,7 +263,17 @@
     v.appendChild(items);
     api('meeting', { date: date, body: body }).then(function (d) {
       items.textContent = '';
-      head.appendChild(el('p', 'muted', d.items.length + ' item' + (d.items.length === 1 ? '' : 's') + ' on the agenda.'));
+      if (d.entry && d.entry.time) head.appendChild(el('p', 'when', clock(d.entry.time)));
+      if (d.entry && d.entry.note) head.appendChild(el('p', 'note', d.entry.note));
+      head.appendChild(el('p', 'muted', d.pending ? 'The agenda isn\'t posted yet. Its items show here once it is.' :
+        d.items.length + ' item' + (d.items.length === 1 ? '' : 's') + ' on the agenda.'));
+      if (state.me && state.me.admin) {
+        var row = el('div', 'row');
+        row.appendChild(button(d.entry ? 'Change' : 'Add a time or note', 'small', function () {
+          openEntry(d.entry || { kind: body, date: date, time: '', note: '' });
+        }));
+        head.appendChild(row);
+      }
       var want = focus && focus.item ? date + '|' + body + '|' + focus.item : '', found = null;
       d.items.forEach(function (it) {
         if (it.key === want) { state.open[it.key] = true; state.focus = focus.comment || ''; }
@@ -263,21 +297,94 @@
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
     if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
+    talk(c, it.key, it.reactions, it.comments);
+    return c;
+  }
+  // Reactions and 💬 under an agenda item or an event, and its comments when open.
+  function talk(c, key, reactions, count) {
     var bar = el('div', 'bar');
     var reacts = el('div', 'reacts');
-    drawReacts(reacts, it.reactions, 'i:' + it.key, function (t) { drawReacts(reacts, t.itemReactions, 'i:' + it.key, null); });
+    drawReacts(reacts, reactions, 'i:' + key, function (t) { drawReacts(reacts, t.itemReactions, 'i:' + key, null); });
     bar.appendChild(reacts);
     var thread = el('div', 'thread');
-    var tb = button('💬 ' + (it.comments ? it.comments + ' comment' + (it.comments === 1 ? '' : 's') : 'Comment'), 'small talk', function () {
-      state.open[it.key] = !state.open[it.key];
-      if (state.open[it.key]) loadThread(thread, it.key, tb); else thread.textContent = '';
+    var tb = button('💬 ' + (count ? count + ' comment' + (count === 1 ? '' : 's') : 'Comment'), 'small talk', function () {
+      state.open[key] = !state.open[key];
+      if (state.open[key]) loadThread(thread, key, tb); else thread.textContent = '';
     });
     bar.appendChild(tb);
     c.appendChild(bar);
     c.appendChild(thread);
-    if (state.open[it.key]) loadThread(thread, it.key, tb);
-    return c;
+    if (state.open[key]) loadThread(thread, key, tb);
   }
+
+  /* ── Another event, on its own page (|S9-P16) ── */
+  function drawEvent(id, focus) {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var c = el('section', 'card item');
+    c.appendChild(el('p', 'muted', 'Loading the event…'));
+    v.appendChild(c);
+    api('event', { id: id }).then(function (d) {
+      var e = d.event;
+      c.textContent = '';
+      c.id = 'item-' + e.key.replace(/[^A-Za-z0-9]+/g, '-');
+      c.appendChild(el('span', 'tag ' + EV.cls, EV.abbr));
+      c.appendChild(el('h1', null, e.title));
+      c.appendChild(el('p', 'when', longDay(e.date) + (e.time ? ' · ' + clock(e.time) : '')));
+      if (e.place) c.appendChild(el('p', 'muted', e.place));
+      if (e.note) c.appendChild(el('p', 'note', e.note));
+      if (e.link) { var l = el('a', 'src', 'More about it'); l.href = e.link; l.target = '_blank'; l.rel = 'noopener'; c.appendChild(l); }
+      if (state.me && state.me.admin) { var row = el('div', 'row'); row.appendChild(button('Change', 'small', function () { openEntry(e); })); c.appendChild(row); }
+      if (focus) { state.open[e.key] = true; state.focus = focus; }
+      talk(c, e.key, e.reactions, e.comments);
+    }, function (err) { failed(c, err); });
+  }
+
+  /* ── Adding to the calendar, for an admin (|S9-P16) ── */
+  var entry = { id: '' };
+  function openEntry(e) {
+    e = e || {};
+    entry.id = e.id || '';
+    $('en-kind').value = e.kind || 'City Council';
+    $('en-date').value = e.date || '';
+    $('en-time').value = e.time || '';
+    $('en-title').value = e.title || ''; $('en-place').value = e.place || ''; $('en-link').value = e.link || '';
+    $('en-note').value = e.note || '';
+    $('en-err').textContent = '';
+    $('en-head').textContent = entry.id ? 'Change the entry' : 'Add to the calendar';
+    $('en-remove').hidden = !entry.id;
+    entryKind();
+    $('entry').hidden = false;
+    $('en-kind').focus();
+  }
+  function entryKind() {
+    var ev = $('en-kind').value === 'Event';
+    ['en-title-row', 'en-place-row', 'en-link-row'].forEach(function (r) { $(r).hidden = !ev; });
+    $('en-say').textContent = ev ? 'Another event shows in its own colour and opens to its own page, where people can comment.' :
+      'A meeting shows on its day before its agenda is posted. Once the agenda is in, its items show under this time and note.';
+  }
+  function closeEntry() { $('entry').hidden = true; }
+  $('en-kind').addEventListener('change', entryKind);
+  $('en-cancel').addEventListener('click', closeEntry);
+  $('entry').addEventListener('click', function (e) { if (e.target === $('entry')) closeEntry(); });
+  $('entry-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('en-err').textContent = '';
+    var body = { id: entry.id, kind: $('en-kind').value, date: $('en-date').value, time: $('en-time').value, title: $('en-title').value,
+      place: $('en-place').value, link: $('en-link').value, note: $('en-note').value };
+    act($('en-save'), 'Saving…', function () { return api('saveEvent', body); }, entry.id ? 'Entry saved.' : 'Added to the calendar.').then(function (d) {
+      state.meetings = d.meetings; closeEntry(); route();
+    }, function (err) { $('en-err').textContent = err.message; });
+  });
+  $('en-remove').addEventListener('click', function () {
+    if (!confirm('Remove this entry from the calendar?')) return;
+    act($('en-remove'), 'Removing…', function () { return api('removeEvent', { id: entry.id }); }, 'Removed from the calendar.').then(function (d) {
+      state.meetings = d.meetings; closeEntry();
+      if (/^#\/e\//.test(location.hash)) location.hash = '#/'; else route();
+    }, function (err) { $('en-err').textContent = err.message; });
+  });
   function drawReacts(box, tally, target, after) {
     box.textContent = '';
     REACTIONS.forEach(function (r) {
@@ -384,11 +491,14 @@
     window.scrollTo(0, 0);
     var focus = null;
     if (m && m[3]) { try { focus = { item: decodeURIComponent(m[3]), comment: m[4] || '' }; } catch (e) { focus = null; } }
-    if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]), focus);
+    var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
+    if (ev) drawEvent(ev[1], ev[2] || '');
+    else if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]), focus);
     else drawCalendar();
   }
   window.addEventListener('hashchange', route);
   drawWho();
-  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); }, function () {});
+  // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
+  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); if (d.me && d.me.admin) route(); }, function () {});
   route();
 })();

@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its seven tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites', said);
+check('setup makes the community Sheet with its eight tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -139,6 +139,44 @@ const many = n => Array.from({ length: n }, (_, i) => 'p' + n + '-' + i + '@exam
 check('more than 20 at once: refused', /more than 20 at once/.test(api('invite', { token: adm.token, emails: many(21) }).error), null);
 api('invite', { token: adm.token, emails: many(20) }); api('invite', { token: adm.token, emails: many(19) });
 check('more than 50 in a day: refused, with how many are left', /more than 50 invitations today\. 9 left\./.test(api('invite', { token: adm.token, emails: 'x1@example.org\n' + many(9) }).error), null);
+// The calendar, from an admin (|S9-P16): a meeting before its agenda, and other events.
+g.__clock(NOW + 3 * 36e5);
+const A = adm.token, mOn = (d, b) => api('meetings').data.meetings.find(x => x.date === d && x.body === b);
+check('a member can\'t change the calendar', /Only an admin can change the calendar/.test(api('saveEvent', { token: ana, kind: 'City Council', date: '2026-12-15' }).error), null);
+check('an entry needs what it is, a date, and (another event) a title', /Pick what it is/.test(api('saveEvent', { token: A, kind: 'Picnic', date: '2026-12-15' }).error) &&
+  /Pick its date/.test(api('saveEvent', { token: A, kind: 'City Council', date: '' }).error) && /Give it a title/.test(api('saveEvent', { token: A, kind: 'Event', date: '2026-12-12' }).error), null);
+const dec15 = api('saveEvent', { token: A, kind: 'City Council', date: '2026-12-15', time: '17:00', note: 'The agenda is posted the Friday before.' }).data;
+const m15 = mOn('2026-12-15', 'City Council');
+check('a Council meeting before its agenda: on the calendar, waiting for its agenda, with its time and note', m15 && m15.pending === true && m15.items === 0 && m15.time === '17:00' && m15.note === 'The agenda is posted the Friday before.' && m15.id === dec15.id, m15);
+check('…one entry a day for a body: a second is refused', /already has an entry that day/.test(api('saveEvent', { token: A, kind: 'City Council', date: '2026-12-15' }).error), null);
+const p15 = api('meeting', { body: 'City Council', date: '2026-12-15' }).data;
+check('…and it opens: no items yet, with its entry', p15.pending === true && p15.items.length === 0 && p15.entry.time === '17:00', p15);
+api('saveEvent', { token: A, kind: 'City Council', date: '2026-12-01', time: '17:00' });
+const m01 = mOn('2026-12-01', 'City Council');
+check('an entry for a meeting whose agenda is in: one meeting, its items and its time', m01.items === 2 && !m01.pending && m01.time === '17:00' && api('meetings').data.meetings.filter(x => x.date === '2026-12-01').length === 1, m01);
+check('the date and time are kept as text in the Sheet, so it can\'t turn them into its own', book.sheets.Events.data.slice(1).every(r => /^'\d{4}-\d\d-\d\d$/.test(r[2]) && (r[3] === '' || /^'\d\d:\d\d$/.test(r[3]))), book.sheets.Events.data);
+check('a link that isn\'t a web address: refused', /starts http/.test(api('saveEvent', { token: A, kind: 'Event', date: '2026-12-12', title: 'X', link: 'ftp://example.org' }).error), null);
+const ev = api('saveEvent', { token: A, kind: 'Event', date: '2026-12-12', time: '10:00', title: 'Creek clean-up', place: 'Example Park', link: 'https://example.org/creek', note: 'Gloves provided.' }).data;
+const mEv = mOn('2026-12-12', 'Event');
+check('another event: on the calendar with its title, time and place', mEv && mEv.title === 'Creek clean-up' && mEv.time === '10:00' && mEv.place === 'Example Park' && mEv.id === ev.id, mEv);
+const e1 = api('event', { id: ev.id }).data.event;
+check('…its own page: title, date, time, place, link, note', e1.title === 'Creek clean-up' && e1.date === '2026-12-12' && e1.link === 'https://example.org/creek' && e1.note === 'Gloves provided.' && e1.key === 'ev|' + ev.id, e1);
+const te = api('comment', { token: ana, item: 'ev|' + ev.id, text: 'I can bring bags.' }).data;
+check('…comments on it, as on an agenda item (|Q1045 (a)), counted on the calendar', te.comments.length === 1 && te.item.title === 'Creek clean-up' && !('_row' in te.item) && mOn('2026-12-12', 'Event').comments === 1, te.item);
+const re = api('react', { token: ana, target: 'i:ev|' + ev.id, reaction: '❤️' }).data;
+check('…and reactions', re.itemReactions['❤️'].n === 1, re.itemReactions);
+api('report', { token: A, commentId: te.comments[0].id, why: 'test' });
+const em = g.__mail[g.__mail.length - 1];
+check('a report on an event\'s comment: the email names the event, and its link opens the event', /On: the event "Creek clean-up", December 12/.test(em.body) &&
+  em.body.includes('https://example.org/mcew/#/e/' + ev.id + '/' + te.comments[0].id), em.body);
+api('saveEvent', { token: A, id: dec15.id, kind: 'City Council', date: '2026-12-15', time: '18:00', note: '' });
+check('an entry changed: its new time, still one entry', mOn('2026-12-15', 'City Council').time === '18:00' && book.sheets.Events.data.filter(r => r[1] === 'City Council' && String(r[2]) === "'2026-12-15").length === 1, mOn('2026-12-15', 'City Council'));
+check('a member can\'t remove an entry', /Only an admin/.test(api('removeEvent', { token: ana, id: dec15.id }).error), null);
+api('removeEvent', { token: A, id: dec15.id });
+check('removed: the Dec 15 meeting is off the calendar', !mOn('2026-12-15', 'City Council'), null);
+check('an event that isn\'t there: says so', /isn't on the calendar now/.test(api('event', { id: 'Enope' }).error), null);
+check('the meetings list in date order, the bodies first on a day, then events', api('meetings').data.meetings.map(x => x.date.slice(5) + ' ' + (x.title || x.body)).join(' / ') ===
+  '12-01 City Council / 12-10 Planning Commission / 12-12 Creek clean-up / 12-17 Board of Adjustment', api('meetings').data.meetings);
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);

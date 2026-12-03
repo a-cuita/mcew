@@ -1,11 +1,13 @@
 /* MCEW's public page. Phone first; light and dark. */
 :root { --bg: #f6f7f9; --card: #ffffff; --text: #1f2933; --dim: #5f6b7a; --line: #d9dee5; --accent: #1d4ed8; --err: #b42318;
-  --cc: #1d4ed8; --cc-bg: #e0e9ff; --pc: #047857; --pc-bg: #d9f5ea; --boa: #b45309; --boa-bg: #fdecd3; --today: #fff7d6; }
+  --cc: #1d4ed8; --cc-bg: #e0e9ff; --pc: #047857; --pc-bg: #d9f5ea; --boa: #b45309; --boa-bg: #fdecd3; --ev: #6d28d9; --ev-bg: #ede9fe; --today: #fff7d6; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #111418; --card: #1a1f26; --text: #e6e9ee; --dim: #9aa5b4; --line: #2c333d; --accent: #7aa2ff; --err: #ff8a80;
-    --cc: #9db8ff; --cc-bg: #1e2a4a; --pc: #6fe0b8; --pc-bg: #133b30; --boa: #f5b467; --boa-bg: #42301a; --today: #2e2a17; }
+    --cc: #9db8ff; --cc-bg: #1e2a4a; --pc: #6fe0b8; --pc-bg: #133b30; --boa: #f5b467; --boa-bg: #42301a; --ev: #c4b5fd; --ev-bg: #2e1f4f; --today: #2e2a17; }
 }
 * { box-sizing: border-box; }
+/* Hidden means hidden, whatever a rule below says about display (the sign-in form showed all three of its fields at once). */
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--accent); }
 h1 { font-size: 1.35rem; margin: 4px 0 6px; }
@@ -19,6 +21,7 @@ h3 { font-size: 1rem; margin: 14px 0 6px; }
 .brand span { font-size: 0.8rem; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #who { display: flex; align-items: center; gap: 8px; flex: none; }
 #who .me { font-size: 0.9rem; color: var(--dim); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 420px) { #who .me { max-width: 24vw; } #who { gap: 6px; } }
 main { max-width: 820px; margin: 0 auto; padding: 16px 16px 32px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; }
 .btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
@@ -38,6 +41,16 @@ main { max-width: 820px; margin: 0 auto; padding: 16px 16px 32px; }
 .tag.cc, .chip.cc { background: var(--cc-bg); color: var(--cc); }
 .tag.pc, .chip.pc { background: var(--pc-bg); color: var(--pc); }
 .tag.boa, .chip.boa { background: var(--boa-bg); color: var(--boa); }
+.tag.ev, .chip.ev { background: var(--ev-bg); color: var(--ev); }
+/* A City meeting on the calendar before its agenda is in: outlined. */
+.chip.pending { box-shadow: inset 0 0 0 1px currentColor; background: transparent; }
+.when { font-weight: 700; margin: 2px 0; }
+.note { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn.danger { color: var(--err); border-color: var(--err); }
+.sheet select { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sheet { max-height: calc(100vh - 32px); overflow-y: auto; }
+#entry .sheet h1, .item h1 { overflow-wrap: anywhere; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 /* The month */

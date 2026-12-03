@@ -60,6 +60,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('the calendar opens on December 2026, with CC on the 1st, PC on the 10th and BOA on the 17th: ' + chips.join(' '),
       (await pg.textContent('.month-head h2')) === 'December 2026' && chips.join(' ') === '1:CC 10:PC 17:BOA', chips);
     check('today, the 3rd, is marked', (await pg.$eval('.day.today .num', e => e.textContent)) === '3', null);
+    check('signed out, there\'s no Add to the calendar', !(await pg.$('.intro .btn')), null);
     const coming = await pg.$$eval('.mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()));
     check('coming up: the Planning Commission on the 10th, then the Board of Adjustment on the 17th; recently: the Council on the 1st', /^PC Planning Commission Thu, Dec 10 · 1 item/.test(coming[0]) &&
       /^BOA Board of Adjustment Thu, Dec 17 · 2 items/.test(coming[1]) && /^CC City Council Tue, Dec 1 · 2 items/.test(coming[2]), coming);
@@ -82,10 +83,12 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const it7 = '#item-2026-12-01-City-Council-7';
     await pg.click(it7 + ' .react >> nth=0');
     check('👍 signed out opens Sign in', await pg.isVisible('#signin'), null);
+    check('Sign in asks for the email alone first: the code and name are out of sight', await pg.isVisible('#si-email') && await pg.isHidden('#si-code-row') && await pg.isHidden('#si-name-row'), null);
     await pg.fill('#si-email', 'ana@example.org');
     await pg.click('#si-go');
     await pg.waitForSelector('#si-code-row:not([hidden])');
     const code = g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1];
+    check('…then the code alone', await pg.isVisible('#si-code') && await pg.isHidden('#si-email-row') && await pg.isHidden('#si-name-row'), null);
     check('a code is emailed, and the sheet says where it went', /We sent a code to ana@example.org/.test(await pg.textContent('#si-say')), await pg.textContent('#si-say'));
     await pg.fill('#si-code', '000000'); await pg.click('#si-go');
     await pg.waitForFunction(() => document.getElementById('si-err').textContent);
@@ -183,6 +186,58 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('on a phone, with the invite sheet open, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await shot(pg, '4-invite');
     await pg.click('#iv-cancel');
+
+    // The calendar, from an admin (|S9-P16).
+    await pg.click('.back');
+    await pg.waitForSelector('text=Add to the calendar');
+    await pg.click('text=Add to the calendar');
+    await pg.waitForSelector('#entry:not([hidden])');
+    check('Add to the calendar: a City meeting by default, with no title or place to fill', (await pg.inputValue('#en-kind')) === 'City Council' && await pg.isHidden('#en-title-row'), null);
+    await pg.fill('#en-date', '2026-12-15'); await pg.fill('#en-time', '17:00'); await pg.fill('#en-note', 'The agenda is posted the Friday before.');
+    await pg.click('#en-save');
+    await pg.waitForSelector('#entry', { state: 'hidden' });
+    await pg.waitForSelector('.grid .chip.cc.pending');
+    const c15 = await pg.$$eval('.grid .day', ds => ds.filter(d => d.querySelector('.chip.pending')).map(d => d.querySelector('.num').textContent));
+    const row15 = (await pg.$$eval('.mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()))).find(t => /Dec 15/.test(t));
+    check('the Council on the 15th: outlined, as its agenda isn\'t in, and in Coming up with its time', c15.join() === '15' && /^CC City Council Tue, Dec 15 · 5:00 PM · agenda not posted yet/.test(row15) &&
+      (await pg.textContent('#toast')) === 'Added to the calendar.', [c15, row15]);
+    await pg.click('.grid .chip.cc.pending');
+    await pg.waitForSelector('text=The agenda isn\'t posted yet');
+    check('…it opens: its time, its note, and that the agenda isn\'t posted yet', /5:00 PM/.test(await pg.textContent('.card')) && /posted the Friday before/.test(await pg.textContent('.card')), await pg.textContent('.card'));
+    await shot(pg, '5-pending');
+    await pg.click('.back');
+    await pg.waitForSelector('text=Add to the calendar');
+    await pg.click('text=Add to the calendar');
+    await pg.selectOption('#en-kind', 'Event');
+    check('another event asks for a title, a place and a link', await pg.isVisible('#en-title-row') && await pg.isVisible('#en-place-row') && await pg.isVisible('#en-link-row'), null);
+    await pg.fill('#en-date', '2026-12-12'); await pg.fill('#en-time', '10:00'); await pg.fill('#en-title', 'Creek clean-up');
+    await pg.fill('#en-place', 'Example Park'); await pg.fill('#en-link', 'https://example.org/creek');
+    await pg.click('#en-save');
+    await pg.waitForSelector('.grid .chip.ev');
+    check('…it shows as EV on the 12th', (await pg.$$eval('.grid .day', ds => ds.filter(d => d.querySelector('.chip.ev')).map(d => d.querySelector('.num').textContent))).join() === '12', null);
+    await pg.click('.grid .chip.ev');
+    await pg.waitForSelector('.item h1');
+    check('…and opens to its own page: title, day and time, place, link', (await pg.textContent('.item h1')) === 'Creek clean-up' && /Saturday, December 12, 2026 · 10:00 AM/.test(await pg.textContent('.item .when')) &&
+      /Example Park/.test(await pg.textContent('.item')) && (await pg.getAttribute('.item a.src', 'href')) === 'https://example.org/creek', await pg.textContent('.item'));
+    await pg.click('.item .talk');
+    await pg.waitForSelector('.item .composer textarea');
+    await pg.fill('.item .composer textarea', 'Bring gloves.');
+    await pg.click('.item .composer .btn.primary');
+    await pg.waitForSelector('.item .comment');
+    check('…people comment on it as on an agenda item (|Q1045 (a))', /Bring gloves\./.test(await pg.textContent('.item .comment')) && (await pg.textContent('.item .talk')) === '💬 1 comment', null);
+    check('on a phone, an event\'s page doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '6-event');
+    await pg.click('.item .row .btn >> text=Change');
+    await pg.waitForSelector('#entry:not([hidden])');
+    await pg.fill('#en-time', '09:30');
+    await pg.click('#en-save');
+    await pg.waitForFunction(() => /9:30 AM/.test((document.querySelector('.item .when') || {}).textContent || ''));
+    check('Change: the event\'s new time, and a notice', (await pg.textContent('#toast')) === 'Entry saved.', await pg.textContent('#toast'));
+    await pg.click('.item .row .btn >> text=Change');
+    pg.once('dialog', d => d.accept());
+    await pg.click('#en-remove');
+    await pg.waitForSelector('text=Add to the calendar');
+    check('Remove: asks first, then it\'s off the calendar', !(await pg.$('.grid .chip.ev')) && (await pg.textContent('#toast')) === 'Removed from the calendar.', null);
     check('the admin\'s run: no page errors', errs.length === 0, errs);
     await ctx.close();
   } catch (e) { fail++; console.log('FAIL crashed: ' + String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); }

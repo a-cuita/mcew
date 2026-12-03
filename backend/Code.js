@@ -20,8 +20,11 @@ var TAB = {
   comments: { name: 'Comments', head: ['Comment ID', 'Item', 'Parent', 'Account ID', 'Text', 'Created', 'Hidden', 'Hidden by'] },
   reactions: { name: 'Reactions', head: ['Target', 'Account ID', 'Reaction', 'At'] },
   reports: { name: 'Reports', head: ['Comment ID', 'Account ID', 'At', 'Why'] },
-  invites: { name: 'Invites', head: ['Email', 'Invited by', 'At', 'Note'] }
+  invites: { name: 'Invites', head: ['Email', 'Invited by', 'At', 'Note'] },
+  // Calendar entries an admin adds (|S9-P16): a City meeting before its agenda is in, or another event.
+  events: { name: 'Events', head: ['Event ID', 'Kind', 'Date', 'Time', 'Title', 'Place', 'Link', 'Note', 'By', 'Created', 'Updated'] }
 };
+var EVENT = 'Event';   // an entry's Kind when it isn't one of the three bodies
 var REACTIONS = ['👍', '❤️', '‼️'];
 var LIMITS = { commentsAnHour: 10, codesPerQuarterHour: 3, codeMinutes: 15, codeTries: 5, textMax: 2000, nameMax: 40, sessionDays: 180,
   reportsAnHour: 5, invitesPerSend: 20, invitesADay: 50, noteMax: 500 };
@@ -57,7 +60,10 @@ var ACTIONS = {
   react: react_,
   report: report_,
   hide: hide_,
-  invite: invite_
+  invite: invite_,
+  event: event_,
+  saveEvent: saveEvent_,
+  removeEvent: removeEvent_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -119,7 +125,7 @@ function hash_(s) {
 }
 function day_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, 'America/Chicago', 'yyyy-MM-dd');
-  var s = String(v || '').trim(), m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s) || null, us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  var s = String(v || '').trim().replace(/^'/, ''), m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s) || null, us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
   if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
   if (us) return us[3] + '-' + ('0' + us[1]).slice(-2) + '-' + ('0' + us[2]).slice(-2);
   return '';
@@ -157,9 +163,77 @@ function docket_(fresh) {
   return items;
 }
 function itemByKey_(key) {
+  if (/^ev\|/.test(key)) {
+    var e = events_().filter(function (x) { return x.key === key; })[0];
+    if (!e) throw new Error('That event isn\'t on the calendar now.');
+    return e;
+  }
   var it = docket_().filter(function (x) { return x.key === key; })[0];
   if (!it) throw new Error('That agenda item isn\'t on the docket now.');
   return it;
+}
+
+/* ── Calendar entries (|S9-P16) ── */
+
+// Every entry, as the page shows it. Another event is commented on like an agenda item, by its key ev|ID.
+function events_() {
+  return rows_(TAB.events).map(function (r) {
+    return { id: r['Event ID'], kind: r.Kind, date: day_(r.Date), time: time_(r.Time), title: String(r.Title || ''), place: String(r.Place || ''),
+      link: String(r.Link || ''), note: String(r.Note || ''), key: 'ev|' + r['Event ID'], _row: r._row };
+  }).filter(function (e) { return e.date; });
+}
+function eventOut_(e) { var o = {}; ['id', 'kind', 'date', 'time', 'title', 'place', 'link', 'note', 'key'].forEach(function (k) { o[k] = e[k]; }); return o; }
+// A time as HH:MM, 24-hour, from what the Sheet holds (text, or a Sheets time).
+function time_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'America/Chicago', 'HH:mm');
+  var m = /^(\d{1,2}):(\d{2})/.exec(String(v || '').trim().replace(/^'/, ''));
+  return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+}
+function adminOf_(req, what) {
+  var a = accountOf_(req.token, true);
+  if (a.Role !== 'Admin') throw new Error('Only an admin can ' + what + '.');
+  return a;
+}
+// One event, with its reactions, for its own page.
+function event_(req) {
+  var e = itemByKey_('ev|' + String(req.id || '')), me = accountOf_(req.token, false);
+  var comments = rows_(TAB.comments).filter(function (c) { return c.Item === e.key && !isHidden_(c); }).length;
+  return { event: Object.assign(eventOut_(e), { comments: comments, reactions: tally_(rows_(TAB.reactions), 'i:' + e.key, me) }), me: meOut_(me) };
+}
+// An admin adds an entry, or changes one (with its id). A City meeting has one entry a day.
+function saveEvent_(req) {
+  var a = adminOf_(req, 'change the calendar');
+  var kind = String(req.kind || ''), date = day_(req.date), time = String(req.time || '').trim();
+  if (BODIES.indexOf(kind) === -1 && kind !== EVENT) throw new Error('Pick what it is.');
+  if (!date) throw new Error('Pick its date.');
+  if (time && !time_(time)) throw new Error('That time isn\'t one.');
+  var title = clean_(req.title, 100), place = clean_(req.place, 120), link = clean_(req.link, 300), note = clean_(req.note, LIMITS.noteMax);
+  if (kind === EVENT && !title) throw new Error('Give it a title.');
+  if (link && !/^https?:\/\/\S+$/.test(link)) throw new Error('A link starts http:// or https://.');
+  if (kind !== EVENT) { title = ''; place = ''; link = ''; }
+  return withLock_(function () {
+    var all = events_(), id = String(req.id || ''), had = id ? all.filter(function (e) { return e.id === id; })[0] : null;
+    if (id && !had) throw new Error('That entry isn\'t on the calendar now.');
+    if (kind !== EVENT && all.some(function (e) { return e.kind === kind && e.date === date && e.id !== id; }))
+      throw new Error('The ' + kind + ' already has an entry that day. Change that one.');
+    // The date and time are kept as text (a leading '), so the Sheet doesn't turn them into its own dates and times.
+    var row = { 'Event ID': had ? had.id : 'E' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Kind: kind, Date: "'" + date, Time: time ? "'" + time_(time) : '', Title: title,
+      Place: place, Link: link, Note: note, By: a['Account ID'], Created: had ? '' : new Date(), Updated: new Date() };
+    if (had) {
+      ['Kind', 'Date', 'Time', 'Title', 'Place', 'Link', 'Note', 'Updated'].forEach(function (h) { set_(TAB.events, had._row, h, row[h]); });
+    } else append_(TAB.events, row);
+    return { id: row['Event ID'], meetings: meetings_().meetings };
+  });
+}
+// An admin removes an entry. Comments on an event stay in the Sheet, out of sight.
+function removeEvent_(req) {
+  adminOf_(req, 'change the calendar');
+  return withLock_(function () {
+    var e = events_().filter(function (x) { return x.id === String(req.id || ''); })[0];
+    if (!e) throw new Error('That entry isn\'t on the calendar now.');
+    tab_(community_(), TAB.events).deleteRow(e._row);
+    return { removed: true, meetings: meetings_().meetings };
+  });
 }
 
 /* ── Who's signed in ── */
@@ -249,9 +323,11 @@ function signOut_(req) {
 /* ── The calendar and a meeting ── */
 
 // Every meeting of the three bodies: its day, its body, how many items and comments.
+// Every meeting of the three bodies: its day, its body, how many items and comments; and the calendar's
+// entries (|S9-P16): a City meeting's time and note, a meeting whose agenda isn't in yet, and other events.
 function meetings_() {
   var items = docket_(), comments = rows_(TAB.comments), byItem = {};
-  comments.forEach(function (c) { if (c.Hidden !== true && c.Hidden !== 'TRUE') byItem[c.Item] = (byItem[c.Item] || 0) + 1; });
+  comments.forEach(function (c) { if (!isHidden_(c)) byItem[c.Item] = (byItem[c.Item] || 0) + 1; });
   var m = {};
   items.forEach(function (it) {
     var k = it.date + '|' + it.body;
@@ -259,16 +335,32 @@ function meetings_() {
     m[k].items++;
     m[k].comments += byItem[it.key] || 0;
   });
-  return { meetings: Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : BODIES.indexOf(a.body) - BODIES.indexOf(b.body); }), bodies: BODIES };
+  events_().forEach(function (e) {
+    if (e.kind === EVENT) {
+      m[e.key] = { date: e.date, body: EVENT, items: 0, comments: byItem[e.key] || 0, id: e.id, title: e.title, time: e.time, place: e.place };
+      return;
+    }
+    var k = e.date + '|' + e.kind;
+    m[k] = m[k] || { date: e.date, body: e.kind, items: 0, comments: 0, pending: true };
+    m[k].id = e.id; m[k].time = e.time; m[k].note = e.note;
+  });
+  var order = function (b) { var i = BODIES.indexOf(b); return i === -1 ? BODIES.length : i; };
+  // By day; on a day, the bodies in their order, then other events by time (no time last), then title.
+  var sortKey = function (x) { return [x.date, order(x.body), x.time || '99:99', x.title || ''].join('|'); };
+  return { meetings: Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) {
+    var ka = sortKey(a), kb = sortKey(b);
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  }), bodies: BODIES };
 }
 // One meeting's agenda, item by item, each with its comment count and reactions.
 function meeting_(req) {
   var date = day_(req.date), body = String(req.body || '');
   var items = docket_().filter(function (it) { return it.date === date && it.body === body; });
-  if (!items.length) throw new Error('There\'s no ' + body + ' meeting on ' + date + ' on the docket.');
+  var entry = events_().filter(function (e) { return e.kind === body && e.date === date; })[0];
+  if (!items.length && !entry) throw new Error('There\'s no ' + body + ' meeting on ' + date + ' on the docket.');
   var me = accountOf_(req.token, false), comments = rows_(TAB.comments), reactions = rows_(TAB.reactions);
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
-  return { date: date, body: body, me: meOut_(me), items: items.map(function (it) {
+  return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
     return Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
       reactions: tally_(reactions, 'i:' + it.key, me) });
   }) };
@@ -302,7 +394,7 @@ function thread_(req) {
   var top = all.filter(function (c) { return !c.Parent; }).map(view), byId = {};
   top.forEach(function (c) { byId[c.id] = c; });
   all.filter(function (c) { return c.Parent; }).forEach(function (c) { if (byId[c.Parent]) byId[c.Parent].replies.push(view(c)); });
-  return { item: it, me: meOut_(me), comments: top, itemReactions: tally_(reactions, 'i:' + it.key, me) };
+  return { item: /^ev\|/.test(it.key) ? eventOut_(it) : it, me: meOut_(me), comments: top, itemReactions: tally_(reactions, 'i:' + it.key, me) };
 }
 function comment_(req) {
   var a = accountOf_(req.token, true), it = itemByKey_(String(req.item || ''));
@@ -371,16 +463,24 @@ function adminEmails_() {
 }
 // Where a comment is on the page: its meeting, its item opened, and the comment shown.
 function commentLink_(c) {
+  if (/^ev\|/.test(String(c.Item))) return (local_().SITE_URL || '') + '#/e/' + String(c.Item).slice(3) + '/' + c['Comment ID'];
   var p = String(c.Item).split('|'), slug = SLUGS[p[1]] || '';
   return (local_().SITE_URL || '') + '#/m/' + p[0] + '/' + slug + '/' + encodeURIComponent(p.slice(2).join('|')) + '/' + c['Comment ID'];
 }
 function tellAdmins_(by, c, why, count) {
   var names = {};
   rows_(TAB.accounts).forEach(function (x) { names[x['Account ID']] = x.Name; });
-  var p = String(c.Item).split('|'), it = docket_().filter(function (x) { return x.key === c.Item; })[0] || {};
   var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  var on = p[1] + ', ' + months[Number(p[0].slice(5, 7)) - 1] + ' ' + Number(p[0].slice(8, 10)) + ', item ' + (it.item || p.slice(2).join('|')) +
-    (it.caseId ? ' (' + it.caseId + ')' : '') + (it.subject ? ': ' + String(it.subject).slice(0, 160) : '');
+  var when = function (d) { return months[Number(d.slice(5, 7)) - 1] + ' ' + Number(d.slice(8, 10)); };
+  var on;
+  if (/^ev\|/.test(String(c.Item))) {
+    var ev = events_().filter(function (x) { return x.key === c.Item; })[0] || { title: 'an event', date: '' };
+    on = 'the event "' + ev.title + '"' + (ev.date ? ', ' + when(ev.date) : '');
+  } else {
+    var p = String(c.Item).split('|'), it = docket_().filter(function (x) { return x.key === c.Item; })[0] || {};
+    on = p[1] + ', ' + when(p[0]) + ', item ' + (it.item || p.slice(2).join('|')) +
+      (it.caseId ? ' (' + it.caseId + ')' : '') + (it.subject ? ': ' + String(it.subject).slice(0, 160) : '');
+  }
   var body = (names[by['Account ID']] || 'Someone') + ' reported a comment on MCEW.\n\n' +
     'The comment, by ' + (names[c['Account ID']] || 'someone') + ':\n"' + String(c.Text).slice(0, 1000) + '"\n\n' +
     'On: ' + on + '\n' +

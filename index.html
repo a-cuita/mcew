@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCEW · Montgomery Civic & Enviro Watch</title>
 <meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <header class="top">
@@ -45,10 +45,38 @@
   </form>
 </div>
 
+<!-- Adding to the calendar, for an admin: a City meeting before its agenda, or another event. -->
+<div class="scrim" id="entry" hidden>
+  <form class="sheet" id="entry-form" novalidate>
+    <h2 id="en-head">Add to the calendar</h2>
+    <p class="muted" id="en-say"></p>
+    <label>What it is<select id="en-kind">
+      <option value="City Council">City Council</option>
+      <option value="Planning Commission">Planning Commission</option>
+      <option value="Board of Adjustment">Board of Adjustment</option>
+      <option value="Event">Another event</option>
+    </select></label>
+    <div class="two">
+      <label>Date<input id="en-date" type="date"></label>
+      <label>Time (optional)<input id="en-time" type="time"></label>
+    </div>
+    <label id="en-title-row" hidden>Title<input id="en-title" maxlength="100"></label>
+    <label id="en-place-row" hidden>Where (optional)<input id="en-place" maxlength="120"></label>
+    <label id="en-link-row" hidden>A link (optional)<input id="en-link" type="url" maxlength="300" placeholder="https://"></label>
+    <label>A note (optional)<textarea id="en-note" rows="2" maxlength="500"></textarea></label>
+    <p class="err" id="en-err" role="alert"></p>
+    <div class="row">
+      <button class="btn primary" id="en-save" type="submit">Save</button>
+      <button class="btn" id="en-cancel" type="button">Cancel</button>
+      <button class="btn danger" id="en-remove" type="button" hidden>Remove</button>
+    </div>
+  </form>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <footer class="foot">MCEW is a community project. Agenda items come from the City of Montgomery's published agendas.</footer>
 <script src="config.js?v=1"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
