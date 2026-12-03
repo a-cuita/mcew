@@ -7,7 +7,7 @@
     'Board of Adjustment': { abbr: 'BOA', cls: 'boa', slug: 'board-of-adjustment' } };
   var REACTIONS = ['👍', '❤️', '‼️'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  var state = { token: store('get', 'mcew-token') || '', me: null, meetings: null, month: null, open: {}, replyTo: {} };
+  var state = { token: store('get', 'mcew-token') || '', me: null, meetings: null, month: null, open: {}, replyTo: {}, focus: '' };
   var $ = function (id) { return document.getElementById(id); };
 
   /* ── Small helpers ── */
@@ -17,6 +17,29 @@
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function button(label, cls, go) { var b = el('button', 'btn ' + (cls || ''), label); b.type = 'button'; b.addEventListener('click', go); return b; }
+  // A press that waits on the backend shows it at once (|C1294): the button says what it's doing and
+  // can't be pressed twice, and a notice says when it's done, or what went wrong.
+  function act(b, doing, work, done) {
+    var was = b.textContent;
+    b.disabled = true; b.classList.add('busy'); if (doing) b.textContent = doing;
+    return work().then(function (d) {
+      b.classList.remove('busy'); b.disabled = false; b.textContent = was;
+      if (done) toast(typeof done === 'function' ? done(d) : done);
+      return d;
+    }, function (err) {
+      b.classList.remove('busy'); b.disabled = false; b.textContent = was;
+      toast(err.message || 'Something went wrong. Try again.', true);
+      throw err;
+    });
+  }
+  var toastTimer = null;
+  function toast(text, bad) {
+    if (!text) return;
+    var t = $('toast');
+    t.textContent = text; t.className = 'toast show' + (bad ? ' bad' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast'; }, bad ? 6000 : 3000);
+  }
   function dayOf(s) { var p = String(s).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); }
   function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function longDay(s) { return dayOf(s).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); }
@@ -53,7 +76,8 @@
     w.textContent = '';
     if (state.me) {
       w.appendChild(el('span', 'me', state.me.name + (state.me.admin ? ' · admin' : '')));
-      w.appendChild(button('Sign out', 'small', function () { api('signOut').catch(function () {}); signedOut(); route(); }));
+      if (state.me.admin) w.appendChild(button('Invite', 'small', openInvite));
+      w.appendChild(button('Sign out', 'small', function () { api('signOut').catch(function () {}); signedOut(); route(); toast('Signed out.'); }));
     } else {
       w.appendChild(button('Sign in', 'small primary', openSignIn));
     }
@@ -101,7 +125,32 @@
       if (si.after) si.after(); else route();
     }, function (err) { $('si-err').textContent = err.message; }).then(done);
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('signin').hidden) closeSignIn(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (!$('signin').hidden) closeSignIn();
+    if (!$('invite').hidden) closeInvite();
+  });
+
+  /* ── Inviting people, for an admin ── */
+  function openInvite() {
+    $('iv-err').textContent = ''; $('iv-say').textContent = 'Each gets an email from Help A Brother Out with the site\'s link and your note.';
+    $('invite').hidden = false;
+    $('iv-emails').focus();
+  }
+  function closeInvite() { $('invite').hidden = true; }
+  $('iv-cancel').addEventListener('click', closeInvite);
+  $('invite').addEventListener('click', function (e) { if (e.target === $('invite')) closeInvite(); });
+  $('invite-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('iv-err').textContent = '';
+    act($('iv-go'), 'Sending…', function () { return api('invite', { emails: $('iv-emails').value, note: $('iv-note').value }); }, function (d) {
+      return 'Invitations sent: ' + d.sent + '.';
+    }).then(function (d) {
+      $('iv-emails').value = '';
+      $('iv-say').textContent = 'Sent to ' + d.sent + (d.sent === 1 ? ' address.' : ' addresses.') +
+        (d.members.length ? ' Already signed in before: ' + d.members.join(', ') + '.' : '') + ' Add more, or Close.';
+    }, function (err) { $('iv-err').textContent = err.message; });
+  });
 
   /* ── The calendar ── */
   function drawCalendar() {
@@ -175,7 +224,8 @@
   }
 
   /* ── A meeting: its agenda, item by item ── */
-  function drawMeeting(date, body) {
+  // `focus` (from a report email's link): {item, comment}: that item's comments open, the comment shown.
+  function drawMeeting(date, body, focus) {
     var v = $('view'), b = BODIES[body];
     v.textContent = '';
     var back = el('a', 'back', '← The calendar'); back.href = '#/';
@@ -190,7 +240,15 @@
     api('meeting', { date: date, body: body }).then(function (d) {
       items.textContent = '';
       head.appendChild(el('p', 'muted', d.items.length + ' item' + (d.items.length === 1 ? '' : 's') + ' on the agenda.'));
-      d.items.forEach(function (it) { items.appendChild(itemCard(it)); });
+      var want = focus && focus.item ? date + '|' + body + '|' + focus.item : '', found = null;
+      d.items.forEach(function (it) {
+        if (it.key === want) { state.open[it.key] = true; state.focus = focus.comment || ''; }
+        var card = itemCard(it);
+        if (it.key === want) found = card;
+        items.appendChild(card);
+      });
+      if (want && !found) toast('That item isn\'t on this agenda now.', true);
+      if (found) found.scrollIntoView({ block: 'start' });
     }, function (err) { failed(items, err); });
   }
   function itemCard(it) {
@@ -226,11 +284,10 @@
       var t = tally && tally[r] ? tally[r] : { n: 0, mine: false };
       var b = button(r + (t.n ? ' ' + t.n : ''), 'small react' + (t.mine ? ' on' : ''), function () {
         if (!state.me) return openSignIn();
-        b.disabled = true;
-        api('react', { target: target, reaction: r }).then(function (d) {
+        act(b, null, function () { return api('react', { target: target, reaction: r }); }).then(function (d) {
           if (target.indexOf('i:') === 0) drawReacts(box, d.itemReactions, target, after);
           else if (after) after(d);
-        }, function (err) { b.disabled = false; alert(err.message); });
+        }, function () {});
       });
       b.setAttribute('aria-pressed', t.mine ? 'true' : 'false');
       box.appendChild(b);
@@ -249,12 +306,19 @@
     if (tb) tb.textContent = '💬 ' + (shown ? shown + ' comment' + (shown === 1 ? '' : 's') : 'Comment');
     if (!d.comments.length) box.appendChild(el('p', 'muted', 'No comments yet. Start the conversation.'));
     var redraw = function (t) { drawThread(box, key, t, tb); };
+    var flash = null;
     d.comments.forEach(function (c) {
       var wrap = el('div', 'comment-wrap');
       wrap.appendChild(commentEl(c, key, d, redraw));
       c.replies.forEach(function (r) { var re = commentEl(r, key, d, redraw); re.classList.add('reply'); wrap.appendChild(re); });
       box.appendChild(wrap);
     });
+    if (state.focus) {
+      flash = box.querySelector('#c-' + state.focus);
+      if (!flash) toast('That comment isn\'t here now.', true);
+      state.focus = '';
+    }
+    if (flash) { flash.classList.add('flash'); setTimeout(function () { flash.scrollIntoView({ block: 'center' }); }, 0); }
     var form = el('div', 'composer');
     if (state.me) {
       var to = state.replyTo[key];
@@ -268,9 +332,9 @@
       form.appendChild(ta);
       var err = el('p', 'err');
       var post = button(to ? 'Reply' : 'Post', 'primary', function () {
-        post.disabled = true; err.textContent = '';
-        api('comment', { item: key, text: ta.value, parent: to ? to.id : '' }).then(function (t) { delete state.replyTo[key]; state.meetings = null; redraw(t); },
-          function (e) { post.disabled = false; err.textContent = e.message; });
+        err.textContent = '';
+        act(post, to ? 'Replying…' : 'Posting…', function () { return api('comment', { item: key, text: ta.value, parent: to ? to.id : '' }); }, to ? 'Reply posted.' : 'Comment posted.')
+          .then(function (t) { delete state.replyTo[key]; state.meetings = null; redraw(t); }, function (e) { err.textContent = e.message; });
       });
       form.appendChild(post); form.appendChild(err);
       if (to) setTimeout(function () { ta.focus(); }, 0);
@@ -292,23 +356,35 @@
     drawReacts(reacts, c.reactions, 'c:' + c.id, redraw);
     acts.appendChild(reacts);
     if (state.me && !c.hidden) acts.appendChild(button('Reply', 'small link', function () { state.replyTo[key] = { id: c.id, name: c.name }; redraw(d); }));
-    if (state.me && !c.mine) acts.appendChild(button('Report', 'small link', function () {
-      var why = prompt('What\'s wrong with this comment? (optional)');
-      if (why === null) return;
-      api('report', { commentId: c.id, why: why }).then(function () { alert('Thanks. An admin will look at it.'); }, function (err) { alert(err.message); });
-    }));
-    if (state.me && state.me.admin) acts.appendChild(button(c.hidden ? 'Show' : 'Hide', 'small link', function () {
-      api('hide', { commentId: c.id, hidden: !c.hidden }).then(redraw, function (err) { alert(err.message); });
-    }));
+    if (state.me && !c.mine) {
+      var rep = button('Report', 'small link', function () {
+        var why = prompt('What\'s wrong with this comment? (optional)');
+        if (why === null) return;
+        act(rep, 'Reporting…', function () { return api('report', { commentId: c.id, why: why }); }, function (d) {
+          return d.already ? 'You reported this one already. An admin has it.' : 'Reported. An admin will look at it.';
+        }).then(function () { rep.textContent = 'Reported'; rep.disabled = true; }, function () {});
+      });
+      acts.appendChild(rep);
+    }
+    if (state.me && state.me.admin) {
+      var hb = button(c.hidden ? 'Show' : 'Hide', 'small link', function () {
+        act(hb, c.hidden ? 'Showing…' : 'Hiding…', function () { return api('hide', { commentId: c.id, hidden: !c.hidden }); },
+          c.hidden ? 'Shown again to everyone.' : 'Hidden. Only admins can see it now.').then(redraw, function () {});
+      });
+      acts.appendChild(hb);
+    }
     e.appendChild(acts);
     return e;
   }
 
-  /* ── Routes: #/ is the calendar; #/m/YYYY-MM-DD/body is a meeting. ── */
+  /* ── Routes: #/ is the calendar; #/m/YYYY-MM-DD/body is a meeting; #/m/YYYY-MM-DD/body/item/comment
+     opens that item's comments with the comment shown (a report email's link). ── */
   function route() {
-    var m = /^#\/m\/(\d{4}-\d{2}-\d{2})\/([a-z-]+)/.exec(location.hash);
+    var m = /^#\/m\/(\d{4}-\d{2}-\d{2})\/([a-z-]+)(?:\/([^/]+)(?:\/(C[A-Za-z0-9]+))?)?/.exec(location.hash);
     window.scrollTo(0, 0);
-    if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]));
+    var focus = null;
+    if (m && m[3]) { try { focus = { item: decodeURIComponent(m[3]), comment: m[4] || '' }; } catch (e) { focus = null; } }
+    if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]), focus);
     else drawCalendar();
   }
   window.addEventListener('hashchange', route);

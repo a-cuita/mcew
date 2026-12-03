@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCEW · Montgomery Civic & Enviro Watch</title>
 <meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <header class="top">
@@ -30,8 +30,25 @@
   </form>
 </div>
 
+<!-- Inviting people, for an admin: each address gets an email with the site's link and a note. -->
+<div class="scrim" id="invite" hidden>
+  <form class="sheet" id="invite-form" novalidate>
+    <h2>Invite people</h2>
+    <p class="muted" id="iv-say">Each gets an email from Help A Brother Out with the site's link and your note.</p>
+    <label>Email addresses, one per line<textarea id="iv-emails" rows="4" autocomplete="off"></textarea></label>
+    <label>A note from you (optional)<textarea id="iv-note" rows="3" maxlength="500"></textarea></label>
+    <p class="err" id="iv-err" role="alert"></p>
+    <div class="row">
+      <button class="btn primary" id="iv-go" type="submit">Send invitations</button>
+      <button class="btn" id="iv-cancel" type="button">Close</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
 <footer class="foot">MCEW is a community project. Agenda items come from the City of Montgomery's published agendas.</footer>
 <script src="config.js?v=1"></script>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

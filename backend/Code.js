@@ -19,10 +19,14 @@ var TAB = {
   sessions: { name: 'Sessions', head: ['Token hash', 'Account ID', 'Created', 'Last used'] },
   comments: { name: 'Comments', head: ['Comment ID', 'Item', 'Parent', 'Account ID', 'Text', 'Created', 'Hidden', 'Hidden by'] },
   reactions: { name: 'Reactions', head: ['Target', 'Account ID', 'Reaction', 'At'] },
-  reports: { name: 'Reports', head: ['Comment ID', 'Account ID', 'At', 'Why'] }
+  reports: { name: 'Reports', head: ['Comment ID', 'Account ID', 'At', 'Why'] },
+  invites: { name: 'Invites', head: ['Email', 'Invited by', 'At', 'Note'] }
 };
 var REACTIONS = ['👍', '❤️', '‼️'];
-var LIMITS = { commentsAnHour: 10, codesPerQuarterHour: 3, codeMinutes: 15, codeTries: 5, textMax: 2000, nameMax: 40, sessionDays: 180 };
+var LIMITS = { commentsAnHour: 10, codesPerQuarterHour: 3, codeMinutes: 15, codeTries: 5, textMax: 2000, nameMax: 40, sessionDays: 180,
+  reportsAnHour: 5, invitesPerSend: 20, invitesADay: 50, noteMax: 500 };
+// Each body's part of a meeting's address on the page (#/m/2026-12-10/planning-commission).
+var SLUGS = { 'City Council': 'city-council', 'Planning Commission': 'planning-commission', 'Board of Adjustment': 'board-of-adjustment' };
 
 function local_() { return typeof LOCAL !== 'undefined' ? LOCAL : {}; }
 
@@ -52,7 +56,8 @@ var ACTIONS = {
   comment: comment_,
   react: react_,
   report: report_,
-  hide: hide_
+  hide: hide_,
+  invite: invite_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -336,11 +341,88 @@ function react_(req) {
     return thread_({ item: item, token: req.token });
   });
 }
+// A report on a comment: kept in Reports, and emailed to every admin (|Q1044 (a)). Once per person per
+// comment, and a few an hour, so the admins' inbox can't be flooded.
 function report_(req) {
   var a = accountOf_(req.token, true), id = String(req.commentId || '');
-  if (!rows_(TAB.comments).some(function (c) { return c['Comment ID'] === id; })) throw new Error('That comment isn\'t here now.');
-  withLock_(function () { append_(TAB.reports, { 'Comment ID': id, 'Account ID': a['Account ID'], At: new Date(), Why: clean_(req.why, 300) }); });
-  return { reported: true };
+  var c = rows_(TAB.comments).filter(function (x) { return x['Comment ID'] === id; })[0];
+  if (!c) throw new Error('That comment isn\'t here now.');
+  if (c['Account ID'] === a['Account ID']) throw new Error('That\'s your own comment.');
+  var why = clean_(req.why, 300), count = 0;
+  var fresh = withLock_(function () {
+    var all = rows_(TAB.reports);
+    if (all.some(function (r) { return r['Comment ID'] === id && r['Account ID'] === a['Account ID']; })) return false;
+    if (all.filter(function (r) { return r['Account ID'] === a['Account ID'] && Date.now() - ms_(r.At) < 36e5; }).length >= LIMITS.reportsAnHour)
+      throw new Error('That\'s ' + LIMITS.reportsAnHour + ' reports this hour. An admin will see them; try again a little later.');
+    append_(TAB.reports, { 'Comment ID': id, 'Account ID': a['Account ID'], At: new Date(), Why: why });
+    count = all.filter(function (r) { return r['Comment ID'] === id; }).length + 1;
+    return true;
+  });
+  if (!fresh) return { reported: true, already: true };
+  var told = 0;
+  try { told = tellAdmins_(a, c, why, count); } catch (err) { console.log('report email: ' + err); }
+  return { reported: true, told: told };
+}
+// The admins: the emails in the settings, and any account made an admin in the Sheet.
+function adminEmails_() {
+  var out = (local_().ADMIN_EMAILS || []).map(function (x) { return String(x).trim().toLowerCase(); }).filter(Boolean);
+  rows_(TAB.accounts).forEach(function (x) { var e = String(x.Email).toLowerCase(); if (x.Role === 'Admin' && x.State !== 'Blocked' && out.indexOf(e) === -1) out.push(e); });
+  return out;
+}
+// Where a comment is on the page: its meeting, its item opened, and the comment shown.
+function commentLink_(c) {
+  var p = String(c.Item).split('|'), slug = SLUGS[p[1]] || '';
+  return (local_().SITE_URL || '') + '#/m/' + p[0] + '/' + slug + '/' + encodeURIComponent(p.slice(2).join('|')) + '/' + c['Comment ID'];
+}
+function tellAdmins_(by, c, why, count) {
+  var names = {};
+  rows_(TAB.accounts).forEach(function (x) { names[x['Account ID']] = x.Name; });
+  var p = String(c.Item).split('|'), it = docket_().filter(function (x) { return x.key === c.Item; })[0] || {};
+  var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var on = p[1] + ', ' + months[Number(p[0].slice(5, 7)) - 1] + ' ' + Number(p[0].slice(8, 10)) + ', item ' + (it.item || p.slice(2).join('|')) +
+    (it.caseId ? ' (' + it.caseId + ')' : '') + (it.subject ? ': ' + String(it.subject).slice(0, 160) : '');
+  var body = (names[by['Account ID']] || 'Someone') + ' reported a comment on MCEW.\n\n' +
+    'The comment, by ' + (names[c['Account ID']] || 'someone') + ':\n"' + String(c.Text).slice(0, 1000) + '"\n\n' +
+    'On: ' + on + '\n' +
+    'Why: ' + (why || 'No reason given.') + '\n' +
+    (count > 1 ? 'Reports on this comment so far: ' + count + '.\n' : '') +
+    '\nOpen it, and Hide it there if it should go: ' + commentLink_(c) + '\n';
+  var to = adminEmails_();
+  to.forEach(function (e) { mail_(e, 'MCEW: a comment was reported', body); });
+  return to.length;
+}
+// An admin invites people: each address gets an email from the Help A Brother Out address with the
+// site's link and the admin's note. Signing in stays open to anyone, as before.
+function invite_(req) {
+  var a = accountOf_(req.token, true);
+  if (a.Role !== 'Admin') throw new Error('Only an admin can invite people.');
+  var list = String(req.emails || '').split(/[\s,;]+/).filter(Boolean), bad = [], emails = [];
+  list.forEach(function (x) {
+    try { var e = emailOf_(x); if (emails.indexOf(e) === -1) emails.push(e); } catch (err) { bad.push(x); }
+  });
+  if (bad.length) throw new Error('These don\'t look like email addresses: ' + bad.slice(0, 5).join(', ') + '.');
+  if (!emails.length) throw new Error('Put in at least one email address.');
+  if (emails.length > LIMITS.invitesPerSend) throw new Error('That\'s more than ' + LIMITS.invitesPerSend + ' at once. Send them in smaller groups.');
+  var note = clean_(req.note, LIMITS.noteMax);
+  var members = [];
+  withLock_(function () {
+    var today = rows_(TAB.invites).filter(function (x) { return x['Invited by'] === a['Account ID'] && Date.now() - ms_(x.At) < 864e5; }).length;
+    if (today + emails.length > LIMITS.invitesADay) throw new Error('That would be more than ' + LIMITS.invitesADay + ' invitations today. ' + Math.max(0, LIMITS.invitesADay - today) + ' left.');
+    var known = rows_(TAB.accounts).map(function (x) { return String(x.Email).toLowerCase(); });
+    emails.forEach(function (e) {
+      if (known.indexOf(e) !== -1) members.push(e);
+      append_(TAB.invites, { Email: e, 'Invited by': a['Account ID'], At: new Date(), Note: note });
+    });
+  });
+  var site = local_().SITE_URL || '';
+  emails.forEach(function (e) {
+    mail_(e, a.Name + ' invited you to MCEW',
+      a.Name + ' invited you to MCEW, Montgomery Civic & Enviro Watch: the City\'s meetings, item by item, where neighbours talk about what\'s on each agenda.\n\n' +
+      (note ? a.Name + ' wrote:\n"' + note + '"\n\n' : '') +
+      'Open it: ' + site + '\n\n' +
+      'To comment, press Sign in and use this email address (' + e + '). We\'ll email you a 6-digit code: no password.\n');
+  });
+  return { sent: emails.length, members: members };
 }
 // An admin hides a comment, or shows it again. Its text stays in the Sheet.
 function hide_(req) {

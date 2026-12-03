@@ -27,6 +27,12 @@ main { max-width: 820px; margin: 0 auto; padding: 16px 16px 32px; }
 .btn.small { padding: 4px 10px; font-size: 0.9rem; }
 .btn.link { border: 0; background: none; color: var(--accent); padding: 4px 6px; }
 .btn:disabled { opacity: 0.6; cursor: default; }
+/* A press shows at once (|C1294): the button dips while held, and dims while it waits. */
+.btn { transition: transform 0.08s ease, background-color 0.15s ease; -webkit-tap-highlight-color: transparent; }
+.btn:active:not(:disabled) { transform: scale(0.94); background-color: var(--line); }
+.btn.primary:active:not(:disabled) { background-color: var(--accent); filter: brightness(0.85); }
+.btn.busy { opacity: 0.7; cursor: progress; }
+.btn.link:active:not(:disabled) { background-color: var(--cc-bg); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .tag { display: inline-block; font-size: 0.78rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
 .tag.cc, .chip.cc { background: var(--cc-bg); color: var(--cc); }
@@ -81,5 +87,14 @@ main { max-width: 820px; margin: 0 auto; padding: 16px 16px 32px; }
 .scrim[hidden] { display: none; }
 .sheet { background: var(--card); border-radius: 14px; padding: 18px; width: min(420px, 100%); }
 .sheet label { display: block; margin-top: 10px; font-weight: 600; }
-.sheet input { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.sheet input, .sheet textarea { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .foot { max-width: 820px; margin: 0 auto; padding: 0 16px 28px; color: var(--dim); font-size: 0.85rem; }
+
+/* A notice after a press: what happened, or what went wrong. */
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 30px); max-width: min(92vw, 480px); background: var(--text); color: var(--bg);
+  border-radius: 10px; padding: 10px 14px; font-size: 0.95rem; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); opacity: 0; pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease; z-index: 30; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.bad { background: var(--err); color: #fff; }
+/* The comment a report email's link points to. */
+.comment.flash { background: var(--today); border-radius: 8px; box-shadow: 0 0 0 3px var(--today); }

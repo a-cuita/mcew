@@ -9,7 +9,8 @@ const check = (name, ok, got) => { if (ok) { pass++; console.log('PASS ' + name)
 const ROOT = path.join(__dirname, '..'), SITE = 'https://mcew.test/', API = 'https://api.test/exec';
 const NOW = Date.parse('2026-12-03T18:00:00Z');
 
-const g = load({ now: NOW, local: { TRACKER_SHEET_ID: 'TRK', ADMIN_EMAILS: ['owner@example.org'] } });
+const g = load({ now: NOW, local: { TRACKER_SHEET_ID: 'TRK', ADMIN_EMAILS: ['owner@example.org'], SITE_URL: SITE } });
+let slow = 0;   // ms the stand-in backend waits before answering, to see a press while it waits
 const H = ['Meeting Body', 'Meeting Date', 'Item #', 'Case / Docket ID', 'Property Address / Location', 'Subject / Request Summary', 'Talking Points / Hearing Strategy', 'Outcome', 'Vote'];
 g.__tracker('TRK', [H,
   ['City Council', '2026-12-01', 7, 'RZ-2026-015', '40 East Fleming Road', 'Rezone from FH to M-3 for concrete crushing.', 'PRIVATE NOTE', 'Deferred', '6-3'],
@@ -31,8 +32,9 @@ async function open(b, connected) {
     if (!f.startsWith(ROOT) || !fs.existsSync(f)) return rt.fulfill({ status: 404, body: '' });
     rt.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(f) });
   });
-  await pg.route(API, rt => {
+  await pg.route(API, async rt => {
     const out = g.doPost({ postData: { contents: rt.request().postData() } });
+    if (slow) await new Promise(r => setTimeout(r, slow));
     rt.fulfill({ contentType: 'application/json', body: out.s, headers: { 'access-control-allow-origin': '*' } });
   });
   await pg.goto(SITE);
@@ -100,8 +102,14 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector(it7 + ' .composer textarea');
     check('no comments yet', /No comments yet/.test(await pg.textContent(it7 + ' .thread')), null);
     await pg.fill(it7 + ' .composer textarea', 'The trucks would pass the school.');
+    slow = 600;
     await pg.click(it7 + ' .composer .btn.primary');
+    const busy = await pg.$eval(it7 + ' .composer .btn.primary', b => b.textContent + '|' + b.disabled + '|' + b.classList.contains('busy'));
+    check('pressing Post shows at once: "Posting…", greyed, and it can\'t be pressed twice (|C1294)', busy === 'Posting…|true|true', busy);
     await pg.waitForSelector(it7 + ' .comment');
+    await pg.waitForSelector('#toast.show');
+    check('…then a notice: "Comment posted."', (await pg.textContent('#toast')) === 'Comment posted.', await pg.textContent('#toast'));
+    slow = 0;
     check('a comment: shown with her name, and the button counts it', /Ana A\./.test(await pg.textContent(it7 + ' .comment')) && /The trucks would pass the school\./.test(await pg.textContent(it7 + ' .comment')) &&
       (await pg.textContent(it7 + ' .talk')) === '💬 1 comment', await pg.textContent(it7 + ' .talk'));
     await pg.click(it7 + ' .comment .btn.link >> text=Reply');
@@ -120,6 +128,62 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('.mrow');
     check('back on the calendar, the Council\'s row counts its comments', /💬 2/.test(await pg.$$eval('.mrow', rs => rs.map(r => r.textContent).join(' '))), null);
     check('no page errors', errs.length === 0, errs);
+    await ctx.close();
+
+    // The admin: Report from someone else's view, the email's link, Hide, and Invite.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.waitForSelector('.grid .chip');
+    await pg.click('#who .btn');
+    await pg.fill('#si-email', 'owner@example.org'); await pg.click('#si-go');
+    await pg.waitForSelector('#si-code-row:not([hidden])');
+    await pg.fill('#si-code', g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1]); await pg.click('#si-go');
+    await pg.waitForSelector('#si-name-row:not([hidden])');
+    await pg.fill('#si-name', 'MCEW Admin'); await pg.click('#si-go');
+    await pg.waitForSelector('#signin', { state: 'hidden' });
+    check('an admin: "· admin", with Invite and Sign out at the top', /MCEW Admin · admin\s*Invite\s*Sign out/.test(await pg.textContent('#who')), await pg.textContent('#who'));
+    await pg.click('.grid .chip.cc');
+    await pg.waitForSelector(it7 + ' .talk');
+    await pg.click(it7 + ' .talk');
+    await pg.waitForSelector(it7 + ' .comment');
+    pg.once('dialog', d => d.accept('Not about the case.'));
+    slow = 600;
+    await pg.click(it7 + ' .comment:not(.reply) .btn.link >> text=Report');
+    const rb = await pg.$eval(it7 + ' .comment:not(.reply) .c-acts', e => [...e.querySelectorAll('.btn.link')].map(x => x.textContent + (x.disabled ? '(off)' : '')).join(' '));
+    check('pressing Report shows at once: "Reporting…"', /Reporting…\(off\)/.test(rb), rb);
+    await pg.waitForFunction(() => document.getElementById('toast').classList.contains('show'));
+    const rmail = g.__mail[g.__mail.length - 1];
+    check('…then "Reported. An admin will look at it.", and the button says Reported', (await pg.textContent('#toast')) === 'Reported. An admin will look at it.' &&
+      /Reported\(off\)/.test(await pg.$eval(it7 + ' .comment:not(.reply) .c-acts', e => [...e.querySelectorAll('.btn.link')].map(x => x.textContent + (x.disabled ? '(off)' : '')).join(' '))), await pg.textContent('#toast'));
+    check('…and the admins get an email with a link to it', rmail.subject === 'MCEW: a comment was reported' && rmail.to === 'owner@example.org' && /#\/m\/2026-12-01\/city-council\/7\/C/.test(rmail.body), rmail.body);
+    slow = 0;
+    const link = rmail.body.match(/(https:\/\/mcew\.test\/#\S+)/)[1];
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('.grid .chip');
+    await pg.goto(link);
+    await pg.waitForSelector('.comment.flash');
+    check('the email\'s link opens the meeting, the item\'s comments, and the reported comment, lit up', /The trucks would pass the school\./.test(await pg.textContent('.comment.flash')), await pg.textContent('.comment.flash'));
+    await shot(pg, '3-reported');
+    slow = 600;
+    await pg.click(it7 + ' .comment.reply .btn.link >> text=Hide');
+    const hb = await pg.$eval(it7 + ' .comment.reply .c-acts', e => [...e.querySelectorAll('.btn.link')].map(x => x.textContent + (x.disabled ? '(off)' : '')).join(' '));
+    check('pressing Hide shows at once: "Hiding…" (|C1294)', /Hiding…\(off\)/.test(hb), hb);
+    await pg.waitForSelector(it7 + ' .comment.reply.hidden-c');
+    await pg.waitForFunction(() => document.getElementById('toast').textContent.startsWith('Hidden'));
+    check('…then "Hidden. Only admins can see it now.", and the reply is faded with Show', (await pg.textContent('#toast')) === 'Hidden. Only admins can see it now.' &&
+      /Show/.test(await pg.textContent(it7 + ' .comment.reply .c-acts')), await pg.textContent('#toast'));
+    slow = 0;
+    await pg.click('#who .btn >> text=Invite');
+    await pg.waitForSelector('#invite:not([hidden])');
+    await pg.fill('#iv-emails', 'bee@example.org\ncal@example.org');
+    await pg.fill('#iv-note', 'Come see the Fleming Road case.');
+    await pg.click('#iv-go');
+    await pg.waitForFunction(() => /Sent to 2 addresses/.test(document.getElementById('iv-say').textContent));
+    const inv = g.__mail.slice(-2);
+    check('Invite: two invitations sent, the sheet says so, and each email has the note and the link', (await pg.textContent('#toast')) === 'Invitations sent: 2.' && inv[0].to === 'bee@example.org' &&
+      inv[1].to === 'cal@example.org' && /Come see the Fleming Road case\./.test(inv[0].body) && inv[0].body.includes('Open it: ' + SITE), inv.map(m => m.to));
+    check('on a phone, with the invite sheet open, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '4-invite');
+    await pg.click('#iv-cancel');
+    check('the admin\'s run: no page errors', errs.length === 0, errs);
     await ctx.close();
   } catch (e) { fail++; console.log('FAIL crashed: ' + String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); }
   await b.close();

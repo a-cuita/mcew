@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its six tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports', said);
+check('setup makes the community Sheet with its seven tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -100,7 +100,23 @@ check('pressed again, it\'s taken back', r.itemReactions['👍'].n === 0, r.item
 r = api('react', { token: adm.token, target: 'c:' + cid, reaction: '❤️' }).data;
 check('a ❤️ on a comment', r.comments[0].reactions['❤️'].n === 1, r.comments[0].reactions);
 check('a reaction that isn\'t one of the three: refused', /React with one of/.test(api('react', { token: ana, target: 'c:' + cid, reaction: '🔥' }).error), null);
-check('a report is kept', api('report', { token: ana, commentId: cid, why: 'test' }).data.reported && book.sheets.Reports.data.length === 2, null);
+// A report (|Q1044 (a)): kept, and emailed to the admins with a link to the comment.
+check('reporting your own comment: refused', api('report', { token: ana, commentId: cid, why: 'x' }).error === 'That\'s your own comment.', null);
+const rid = t2.comments[0].replies[0].id, sentBefore = g.__mail.length;
+const rp = api('report', { token: ana, commentId: rid, why: 'test' }).data;
+const rmail = g.__mail[g.__mail.length - 1];
+check('a report is kept, and told to the one admin', rp.reported && rp.told === 1 && book.sheets.Reports.data.length === 2 && g.__mail.length === sentBefore + 1, [rp, book.sheets.Reports.data.length]);
+check('…by email from Help A Brother Out to the admin: who reported, the comment and who wrote it, the item, why', rmail.to === 'owner@example.org' &&
+  rmail.from === 'Help A Brother Out Foundation <sender@example.org>' && rmail.subject === 'MCEW: a comment was reported' &&
+  /^Ana A\. reported a comment on MCEW\./.test(rmail.body) && /The comment, by MCEW Admin:\n"Thanks: noted for the Council\."/.test(rmail.body) &&
+  /On: City Council, December 1, item 7 \(RZ-2026-015\): Rezone from FH to M-3/.test(rmail.body) && /Why: test/.test(rmail.body), rmail.body);
+check('…with a link that opens the comment on the page', rmail.body.includes('https://example.org/mcew/#/m/2026-12-01/city-council/7/' + rid), rmail.body);
+const rp2 = api('report', { token: ana, commentId: rid, why: 'again' }).data;
+check('reporting it again: no second row and no second email', rp2.already === true && book.sheets.Reports.data.length === 2 && g.__mail.length === sentBefore + 1, rp2);
+const more = [];
+for (let i = 0; i < 5; i++) more.push(api('comment', { token: adm.token, item: '2026-12-01|City Council|3', text: 'Admin note ' + i }).data.comments[i].id);
+for (let i = 0; i < 4; i++) api('report', { token: ana, commentId: more[i] });
+check('a 6th report in an hour from one person: refused', /5 reports this hour/.test(api('report', { token: ana, commentId: more[4] }).error) && book.sheets.Reports.data.length === 6, book.sheets.Reports.data.length);
 check('a member can\'t hide a comment', /Only an admin/.test(api('hide', { token: ana, commentId: cid }).error), null);
 api('hide', { token: adm.token, commentId: cid });
 const seen = api('thread', { item: key, token: ana }).data.comments.find(c => c.id === cid), seenAdmin = api('thread', { item: key, token: adm.token }).data.comments.find(c => c.id === cid);
@@ -108,6 +124,21 @@ check('hidden: others see it\'s hidden without its words; an admin still sees th
 check('…and it no longer counts on the meeting', api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === key).comments === 10, null);
 api('hide', { token: adm.token, commentId: cid, hidden: false });
 check('shown again', !api('thread', { item: key }).data.comments.find(c => c.id === cid).hidden, null);
+// Inviting people, for an admin.
+check('a member can\'t invite', /Only an admin/.test(api('invite', { token: ana, emails: 'bee@example.org' }).error), null);
+check('an address that isn\'t one: refused, named', /These don't look like email addresses: not-an-email\./.test(api('invite', { token: adm.token, emails: 'bee@example.org, not-an-email' }).error), null);
+check('nothing to send to: refused', /at least one email address/.test(api('invite', { token: adm.token, emails: '  ' }).error), null);
+const mailBefore = g.__mail.length;
+const iv = api('invite', { token: adm.token, emails: 'Bee@Example.org\nana@example.org; bee@example.org', note: 'Come talk about the Fleming Road case.' }).data;
+const im = g.__mail.slice(mailBefore);
+check('two invitations (one address twice counts once); Ana has signed in before, and the page is told so', iv.sent === 2 && iv.members.join() === 'ana@example.org' && im.length === 2 && book.sheets.Invites.data.length === 3, [iv, im.length]);
+check('…each from Help A Brother Out, from the admin by name, with the note, the link, and how to sign in', im[0].to === 'bee@example.org' && im[0].from === 'Help A Brother Out Foundation <sender@example.org>' &&
+  im[0].subject === 'MCEW Admin invited you to MCEW' && /MCEW Admin wrote:\n"Come talk about the Fleming Road case\."/.test(im[0].body) &&
+  /Open it: https:\/\/example\.org\/mcew\//.test(im[0].body) && /use this email address \(bee@example\.org\)/.test(im[0].body), im[0]);
+const many = n => Array.from({ length: n }, (_, i) => 'p' + n + '-' + i + '@example.org').join('\n');
+check('more than 20 at once: refused', /more than 20 at once/.test(api('invite', { token: adm.token, emails: many(21) }).error), null);
+api('invite', { token: adm.token, emails: many(20) }); api('invite', { token: adm.token, emails: many(19) });
+check('more than 50 in a day: refused, with how many are left', /more than 50 invitations today\. 9 left\./.test(api('invite', { token: adm.token, emails: 'x1@example.org\n' + many(9) }).error), null);
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);
