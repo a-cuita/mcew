@@ -64,8 +64,11 @@ function setup() {
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('MCEW Public — community');
   if (!id) props.setProperty('COMMUNITY_SHEET_ID', ss.getId());
   Object.keys(TAB).forEach(function (k) { tab_(ss, TAB[k]); });
-  var items = docket_(true);
-  return 'Community Sheet: ' + ss.getUrl() + ' · the docket reads ' + items.length + ' items at ' + BODIES.join(', ') + '.';
+  var items = docket_(true), from = String(local_().SEND_FROM || '').trim().toLowerCase();
+  var sends = !from ? 'Codes go out from your own address: SEND_FROM isn\'t set.'
+    : GmailApp.getAliases().map(function (a) { return String(a).toLowerCase(); }).indexOf(from) !== -1 ? 'Codes go out from ' + from + '.'
+    : 'Codes can\'t go out yet: ' + from + ' isn\'t a "Send mail as" address in this Gmail.';
+  return 'Community Sheet: ' + ss.getUrl() + ' · the docket reads ' + items.length + ' items at ' + BODIES.join(', ') + '. ' + sends;
 }
 
 /* ── Sheets ── */
@@ -186,8 +189,8 @@ function askCode_(req) {
     if (recent.length >= LIMITS.codesPerQuarterHour) throw new Error('That\'s ' + LIMITS.codesPerQuarterHour + ' codes in 15 minutes. Use the newest one, or wait a little.');
     var code = String(Math.floor(100000 + Math.random() * 900000));
     append_(TAB.codes, { Email: email, 'Code hash': hash_(email + '|' + code), Expires: new Date(Date.now() + LIMITS.codeMinutes * 6e4), Tries: 0, Asked: new Date() });
-    MailApp.sendEmail({ to: email, name: 'MCEW', subject: 'Your MCEW sign-in code: ' + code,
-      body: 'Your code to sign in to MCEW, Montgomery Civic & Enviro Watch: ' + code + '\n\nIt works for ' + LIMITS.codeMinutes + ' minutes. If you didn\'t ask for it, you can ignore this email.\n\n' + (local_().SITE_URL || '') });
+    mail_(email, 'Your MCEW sign-in code: ' + code,
+      'Your code to sign in to MCEW, Montgomery Civic & Enviro Watch: ' + code + '\n\nIt works for ' + LIMITS.codeMinutes + ' minutes. If you didn\'t ask for it, you can ignore this email.\n\n' + (local_().SITE_URL || ''));
     return { sent: true, minutes: LIMITS.codeMinutes };
   });
 }
@@ -219,6 +222,18 @@ function verify_(req) {
     append_(TAB.sessions, { 'Token hash': hash_(token), 'Account ID': a['Account ID'], Created: new Date(), 'Last used': new Date() });
     return { token: token, me: meOut_(a) };
   });
+}
+// Codes go out from Help A Brother Out's address (LOCAL.SEND_FROM), a "Send mail as" address in the
+// owner's Gmail (Jeremy's (a), Dec 3). With none set, from the owner's own address; with one set that
+// isn't a "Send mail as" address yet, the site says it can't send rather than using the owner's.
+function mail_(to, subject, body) {
+  var from = String(local_().SEND_FROM || '').trim().toLowerCase(), opts = { name: 'MCEW' };
+  if (from) {
+    var ok = GmailApp.getAliases().map(function (a) { return String(a).toLowerCase(); }).indexOf(from) !== -1;
+    if (!ok) throw new Error('The site can\'t send sign-in codes yet. Please try again later.');
+    opts.from = from;
+  }
+  GmailApp.sendEmail(to, subject, body, opts);
 }
 function me_(req) { return { me: meOut_(accountOf_(req.token, false)) }; }
 function signOut_(req) {

@@ -36,7 +36,7 @@ function book(id, name) {
 
 function load({ now = Date.now(), local = {} } = {}) {
   let clock = now;
-  const books = {}, props = {}, cache = {}, mail = [];
+  const books = {}, props = {}, cache = {}, mail = [], aliases = [];
   const RealDate = Date;
   class FakeDate extends RealDate {
     constructor(...a) { super(...(a.length ? a : [clock])); }
@@ -53,7 +53,7 @@ function load({ now = Date.now(), local = {} } = {}) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
     CacheService: { getScriptCache: () => ({ get: k => (cache[k] && cache[k].until > clock ? cache[k].v : null), put: (k, v, s) => { cache[k] = { v, until: clock + s * 1000 }; } }) },
     LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
-    MailApp: { sendEmail: m => mail.push(m) },
+    GmailApp: { sendEmail: (to, subject, body, o) => mail.push(Object.assign({ to, subject, body }, o || {})), getAliases: () => aliases.slice() },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ s, setMimeType() { return this; } }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
@@ -71,7 +71,7 @@ function load({ now = Date.now(), local = {} } = {}) {
   fs.readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'Local.js' && f !== 'Local.example.js').sort()
     .forEach(f => vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f }));
   // The test's own handles.
-  ctx.__books = books; ctx.__props = props; ctx.__mail = mail;
+  ctx.__books = books; ctx.__props = props; ctx.__mail = mail; ctx.__aliases = aliases;
   ctx.__clock = ms => { clock = ms; };
   ctx.__tracker = (id, rows) => { const b = (books[id] = book(id, 'tracker')); const sh = b.insertSheet('Master Docket Tracker'); sh.data = rows.map(r => r.slice()); return b; };
   ctx.__api = (action, body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ action }, body || {})) } }).s);

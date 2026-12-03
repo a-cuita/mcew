@@ -64,6 +64,16 @@ api('askCode', { email: 'cal@example.org' });
 const c1 = code();
 for (let i = 0; i < 5; i++) api('verify', { email: 'cal@example.org', code: '999999' });
 check('five wrong tries: even the right code is refused', /Too many tries/.test(api('verify', { email: 'cal@example.org', code: c1, name: 'Cal' }).error), null);
+// Codes from Help A Brother Out's address: a "Send mail as" address in the owner's Gmail.
+g.LOCAL.SEND_FROM = 'Sender@Example.org';
+check('SEND_FROM set but not a Send mail as address yet: setup says so', /Codes can't go out yet: sender@example\.org isn't a "Send mail as" address/.test(g.setup()), g.setup());
+g.__clock(NOW + 40 * 6e4);
+const n0 = g.__mail.length;
+check('…and a code isn\'t sent from your own address instead: the page is told it can\'t send yet', /can't send sign-in codes yet/.test(api('askCode', { email: 'dee@example.org' }).error) && g.__mail.length === n0, null);
+g.__aliases.push('sender@example.org');
+check('once it is, setup says codes go out from it', /Codes go out from sender@example\.org\./.test(g.setup()), g.setup());
+api('askCode', { email: 'dee@example.org' });
+check('…and the code is sent from it, named MCEW', g.__mail[g.__mail.length - 1].from === 'sender@example.org' && g.__mail[g.__mail.length - 1].name === 'MCEW', g.__mail[g.__mail.length - 1]);
 check('me: signed in, or not', api('me', { token: ana }).data.me.name === 'Ana A.' && api('me', { token: 'nonsense' }).data.me === null, null);
 
 // Comments.
