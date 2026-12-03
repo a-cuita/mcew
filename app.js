@@ -140,6 +140,7 @@
     if (!$('signin').hidden) closeSignIn();
     if (!$('invite').hidden) closeInvite();
     if (!$('entry').hidden) closeEntry();
+    if (!$('mapsheet').hidden) closeMap();
   });
 
   /* ── Inviting people, for an admin ── */
@@ -293,6 +294,16 @@
     if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
     if (it.outcome) top.appendChild(el('span', 'outcome', it.outcome + (it.vote ? ' · ' + it.vote : '')));
     c.appendChild(top);
+    // ⋯, with Map in it (|S9-P17): for everyone once a pin is approved; for an admin, always. Nothing up front.
+    if (it.pin === 'Approved' || (state.me && state.me.admin)) {
+      var menu = el('div', 'menu'); menu.hidden = true;
+      it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { menu.hidden = true; openMap(it); });
+      menu.appendChild(it.mapBtn);
+      var more = button('⋯', 'small more', function () { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); });
+      more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false');
+      top.appendChild(more);
+      c.appendChild(menu);
+    }
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
@@ -341,6 +352,106 @@
       talk(c, e.key, e.reactions, e.comments);
     }, function (err) { failed(c, err); });
   }
+
+  /* ── Where an item is: its map (|S9-P17) ── */
+  var CITY = [32.3668, -86.3000], VIEWBOX = '-86.55,32.55,-86.05,32.20';
+  var mp = { map: null, layer: null, pin: null, it: null };
+  var leaflet = null;
+  function loadLeaflet() {
+    if (leaflet) return leaflet;
+    leaflet = new Promise(function (ok, no) {
+      var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/leaflet-1.9.4/leaflet.css'; document.head.appendChild(css);
+      var js = document.createElement('script'); js.src = 'vendor/leaflet-1.9.4/leaflet.js';
+      js.onload = function () { ok(window.L); }; js.onerror = function () { leaflet = null; no(new Error('The map didn\'t load. Try again.')); };
+      document.head.appendChild(js);
+    });
+    return leaflet;
+  }
+  function openMap(it) {
+    var admin = !!(state.me && state.me.admin);
+    mp.it = it; mp.pin = null;
+    $('mp-head').textContent = (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '');
+    $('mp-words').textContent = [it.subject, it.address].filter(Boolean).join('\n');
+    $('mp-admin').hidden = !admin; $('mp-save').hidden = !admin; $('mp-approve').hidden = !admin; $('mp-suggest').hidden = true;
+    $('mp-dir').hidden = true; $('mp-results').textContent = ''; $('mp-q').value = '';
+    $('mp-say').textContent = 'Loading the map…';
+    $('mapsheet').hidden = false;
+    Promise.all([api('place', { item: it.key }), loadLeaflet()]).then(function (got) {
+      var d = got[0], L = got[1];
+      if (!mp.map) {
+        mp.map = L.map('mp-map', { zoomControl: true });
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(mp.map);
+        mp.map.on('click', function (e) { if (state.me && state.me.admin) placePin(e.latlng.lat, e.latlng.lng); });
+      }
+      if (mp.layer) mp.layer.remove();
+      mp.layer = L.layerGroup().addTo(mp.map);
+      mp.map.invalidateSize();
+      if (d.suggestion && admin) {
+        L.circleMarker([d.suggestion.lat, d.suggestion.lng], { radius: 9, color: '#6d28d9', weight: 2, dashArray: '4 3', fillOpacity: 0.15 })
+          .bindTooltip('Suggested', { permanent: true, direction: 'top' }).addTo(mp.layer);
+      }
+      $('mp-suggest').hidden = !(admin && d.suggestion);
+      $('mp-suggest').onclick = function () { placePin(d.suggestion.lat, d.suggestion.lng); };
+      if (d.pin) placePin(d.pin.lat, d.pin.lng, true);
+      var at = d.pin || d.suggestion;
+      mp.map.setView(at ? [at.lat, at.lng] : CITY, at ? 16 : 12);
+      mapSay(d.state);
+    }, function (err) { $('mp-say').textContent = err.message; });
+  }
+  function placePin(lat, lng, quiet) {
+    var admin = !!(state.me && state.me.admin), L = window.L;
+    if (mp.pin) mp.pin.setLatLng([lat, lng]);
+    else {
+      mp.pin = L.marker([lat, lng], { draggable: admin, title: 'The pin' }).addTo(mp.layer);
+      mp.pin.on('dragend', function () { mapSay('moved'); });
+    }
+    if (!quiet) { mp.map.panTo([lat, lng]); mapSay('moved'); }
+    if (!admin) {
+      $('mp-apple').href = 'https://maps.apple.com/?daddr=' + lat + ',' + lng;
+      $('mp-google').href = 'https://www.google.com/maps/dir/?api=1&destination=' + lat + ',' + lng;
+      $('mp-dir').hidden = false;
+    }
+  }
+  function mapSay(st) {
+    var admin = !!(state.me && state.me.admin);
+    $('mp-say').textContent = !admin ? 'Where this item is, as an admin placed it.' :
+      st === 'moved' ? 'Moved. Save keeps it for admins; Approve makes it public.' :
+      st === 'Approved' ? 'Public: everyone can see this pin.' :
+      st === 'Draft' ? 'Not public yet: only admins see this pin.' :
+      'No pin yet. Search, or tap the map where it is, using the item\'s words above. A suggestion is never public on its own.';
+  }
+  function savePin(approve, b) {
+    if (!mp.pin) { toast('Put the pin on the map first.', true); return; }
+    var at = mp.pin.getLatLng(), it = mp.it;
+    act(b, approve ? 'Approving…' : 'Saving…', function () { return api('savePlace', { item: it.key, lat: at.lat, lng: at.lng, approve: approve }); },
+      approve ? 'Approved: everyone can see it now.' : 'Saved: only admins see it.').then(function (d) {
+      it.pin = d.state; mapSay(d.state);
+      if (it.mapBtn) it.mapBtn.textContent = d.state === 'Draft' ? 'Map (not public yet)' : 'Map';
+    }, function () {});
+  }
+  function closeMap() { $('mapsheet').hidden = true; }
+  $('mp-save').addEventListener('click', function () { savePin(false, $('mp-save')); });
+  $('mp-approve').addEventListener('click', function () { savePin(true, $('mp-approve')); });
+  $('mp-close').addEventListener('click', closeMap);
+  $('mapsheet').addEventListener('click', function (e) { if (e.target === $('mapsheet')) closeMap(); });
+  // Searching, for an admin: OpenStreetMap's own search, inside the city (|Q1046 (a)).
+  $('mp-find').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var q = $('mp-q').value.trim(), out = $('mp-results');
+    if (!q) return;
+    out.textContent = '';
+    act($('mp-go'), 'Searching…', function () {
+      return fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=us&bounded=1&viewbox=' + VIEWBOX + '&q=' + encodeURIComponent(q))
+        .then(function (r) { if (!r.ok) throw new Error('The search didn\'t answer. Try again.'); return r.json(); });
+    }).then(function (list) {
+      if (!list.length) { out.appendChild(el('li', 'muted', 'Nothing found in Montgomery. Try other words, or tap the map.')); return; }
+      list.forEach(function (x) {
+        var li = el('li');
+        li.appendChild(button(x.display_name, 'small link', function () { placePin(Number(x.lat), Number(x.lon)); mp.map.setView([Number(x.lat), Number(x.lon)], 17); out.textContent = ''; }));
+        out.appendChild(li);
+      });
+    }, function () {});
+  });
 
   /* ── Adding to the calendar, for an admin (|S9-P16) ── */
   var entry = { id: '' };

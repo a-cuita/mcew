@@ -11,6 +11,11 @@ const NOW = Date.parse('2026-12-03T18:00:00Z');
 
 const g = load({ now: NOW, local: { TRACKER_SHEET_ID: 'TRK', ADMIN_EMAILS: ['owner@example.org'], SITE_URL: SITE } });
 let slow = 0;   // ms the stand-in backend waits before answering, to see a press while it waits
+g.__places['40 East Fleming Road'] = { lat: 32.3601, lng: -86.2502 };   // the geocoder's suggestion for item 7
+// Map tiles and OpenStreetMap's search, stood in: a blank tile, and one place found.
+const TILE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+const FOUND = [{ display_name: '40 East Fleming Road, Montgomery, Alabama', lat: '32.3605', lon: '-86.2510' }];
+const searched = [];
 const H = ['Meeting Body', 'Meeting Date', 'Item #', 'Case / Docket ID', 'Property Address / Location', 'Subject / Request Summary', 'Talking Points / Hearing Strategy', 'Outcome', 'Vote'];
 g.__tracker('TRK', [H,
   ['City Council', '2026-12-01', 7, 'RZ-2026-015', '40 East Fleming Road', 'Rezone from FH to M-3 for concrete crushing.', 'PRIVATE NOTE', 'Deferred', '6-3'],
@@ -32,6 +37,8 @@ async function open(b, connected) {
     if (!f.startsWith(ROOT) || !fs.existsSync(f)) return rt.fulfill({ status: 404, body: '' });
     rt.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(f) });
   });
+  await pg.route('https://tile.openstreetmap.org/**', rt => rt.fulfill({ contentType: 'image/png', body: TILE }));
+  await pg.route('https://nominatim.openstreetmap.org/**', rt => { searched.push(rt.request().url()); rt.fulfill({ contentType: 'application/json', body: JSON.stringify(FOUND), headers: { 'access-control-allow-origin': '*' } }); });
   await pg.route(API, async rt => {
     const out = g.doPost({ postData: { contents: rt.request().postData() } });
     if (slow) await new Promise(r => setTimeout(r, slow));
@@ -238,7 +245,50 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#en-remove');
     await pg.waitForSelector('text=Add to the calendar');
     check('Remove: asks first, then it\'s off the calendar', !(await pg.$('.grid .chip.ev')) && (await pg.textContent('#toast')) === 'Removed from the calendar.', null);
+    // Where an item is (|S9-P17): ⋯, Map, a suggestion, search, Save, Approve.
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .more');
+    check('an admin: ⋯ on each item card, and the map only behind it', !!(await pg.$('#item-2026-12-01-City-Council-3 .more')) && await pg.isHidden(it7 + ' .menu'), null);
+    await pg.click(it7 + ' .more');
+    await pg.click(it7 + ' .menu .btn >> text=Map');
+    await pg.waitForSelector('#mapsheet .leaflet-container');
+    await pg.waitForSelector('.leaflet-tooltip >> text=Suggested');
+    check('the map opens over the page with the item\'s own words, and a suggestion that isn\'t a pin', /40 East Fleming Road/.test(await pg.textContent('#mp-words')) &&
+      /No pin yet/.test(await pg.textContent('#mp-say')) && !(await pg.$('.leaflet-marker-icon')) && await pg.isVisible('#mp-suggest'), await pg.textContent('#mp-say'));
+    await pg.fill('#mp-q', 'Fleming Road');
+    await pg.click('#mp-go');
+    await pg.waitForSelector('#mp-results .btn');
+    check('search looks inside Montgomery', /viewbox=-86\.55,32\.55,-86\.05,32\.20/.test(searched[0]) && /bounded=1/.test(searched[0]) && /q=Fleming%20Road/.test(searched[0]), searched);
+    await pg.click('#mp-results .btn');
+    await pg.waitForSelector('.leaflet-marker-icon');
+    check('picking a result puts the pin there', /Moved/.test(await pg.textContent('#mp-say')), await pg.textContent('#mp-say'));
+    check('on a phone, with the map open, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '7-map');
+    await pg.click('#mp-save');
+    await pg.waitForFunction(() => /^Saved/.test(document.getElementById('toast').textContent));
+    const placed = () => Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Places.data.find(r => r[0] === '2026-12-01|City Council|7');
+    check('Save: kept for admins only, and ⋯ says so', (await pg.textContent('#toast')) === 'Saved: only admins see it.' && placed()[3] === 'Draft' && placed()[1] === 32.3605 &&
+      (await pg.textContent(it7 + ' .menu .btn')) === 'Map (not public yet)', placed());
+    await pg.click('#mp-approve');
+    await pg.waitForFunction(() => /^Approved/.test(document.getElementById('toast').textContent));
+    check('Approve: public', (await pg.textContent('#toast')) === 'Approved: everyone can see it now.' && placed()[3] === 'Approved' && /Public/.test(await pg.textContent('#mp-say')), placed());
+    await pg.click('#mp-close');
     check('the admin\'s run: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
+    // Someone signed out: ⋯ only where a pin is approved; the pin, and directions.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .more');
+    check('signed out: ⋯ on item 7, which has an approved pin, and none on item 3', !(await pg.$('#item-2026-12-01-City-Council-3 .more')), null);
+    await pg.click(it7 + ' .more');
+    await pg.click(it7 + ' .menu .btn >> text=Map');
+    await pg.waitForSelector('#mapsheet .leaflet-marker-icon');
+    check('…its map: the pin, Directions in Apple Maps and Google Maps, and no admin\'s buttons or suggestion', (await pg.getAttribute('#mp-apple', 'href')) === 'https://maps.apple.com/?daddr=32.3605,-86.251' &&
+      (await pg.getAttribute('#mp-google', 'href')) === 'https://www.google.com/maps/dir/?api=1&destination=32.3605,-86.251' && await pg.isHidden('#mp-save') && await pg.isHidden('#mp-approve') &&
+      await pg.isHidden('#mp-find') && !(await pg.$('.leaflet-tooltip')), await pg.getAttribute('#mp-apple', 'href'));
+    await shot(pg, '8-map-public');
+    check('signed out: no page errors', errs.length === 0, errs);
     await ctx.close();
   } catch (e) { fail++; console.log('FAIL crashed: ' + String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); }
   await b.close();

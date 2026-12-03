@@ -22,8 +22,12 @@ var TAB = {
   reports: { name: 'Reports', head: ['Comment ID', 'Account ID', 'At', 'Why'] },
   invites: { name: 'Invites', head: ['Email', 'Invited by', 'At', 'Note'] },
   // Calendar entries an admin adds (|S9-P16): a City meeting before its agenda is in, or another event.
-  events: { name: 'Events', head: ['Event ID', 'Kind', 'Date', 'Time', 'Title', 'Place', 'Link', 'Note', 'By', 'Created', 'Updated'] }
+  events: { name: 'Events', head: ['Event ID', 'Kind', 'Date', 'Time', 'Title', 'Place', 'Link', 'Note', 'By', 'Created', 'Updated'] },
+  // Where an agenda item is (|S9-P17): the pin an admin places, public only once Approved, and a suggestion from its address.
+  places: { name: 'Places', head: ['Item', 'Lat', 'Lng', 'State', 'By', 'At', 'Suggested lat', 'Suggested lng', 'Suggested from'] }
 };
+// Montgomery, roughly: where a suggestion is looked for (south-west and north-east corners).
+var CITY_BOUNDS = { s: 32.20, w: -86.55, n: 32.55, e: -86.05 };
 var EVENT = 'Event';   // an entry's Kind when it isn't one of the three bodies
 var REACTIONS = ['👍', '❤️', '‼️'];
 var LIMITS = { commentsAnHour: 10, codesPerQuarterHour: 3, codeMinutes: 15, codeTries: 5, textMax: 2000, nameMax: 40, sessionDays: 180,
@@ -63,7 +67,9 @@ var ACTIONS = {
   invite: invite_,
   event: event_,
   saveEvent: saveEvent_,
-  removeEvent: removeEvent_
+  removeEvent: removeEvent_,
+  place: place_,
+  savePlace: savePlace_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -358,11 +364,13 @@ function meeting_(req) {
   var items = docket_().filter(function (it) { return it.date === date && it.body === body; });
   var entry = events_().filter(function (e) { return e.kind === body && e.date === date; })[0];
   if (!items.length && !entry) throw new Error('There\'s no ' + body + ' meeting on ' + date + ' on the docket.');
-  var me = accountOf_(req.token, false), comments = rows_(TAB.comments), reactions = rows_(TAB.reactions);
+  var me = accountOf_(req.token, false), comments = rows_(TAB.comments), reactions = rows_(TAB.reactions), admin = !!(me && me.Role === 'Admin');
+  var pins = {};
+  rows_(TAB.places).forEach(function (p) { if (p.State === 'Approved' || (admin && p.State === 'Draft')) pins[p.Item] = p.State; });
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
     return Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
-      reactions: tally_(reactions, 'i:' + it.key, me) });
+      reactions: tally_(reactions, 'i:' + it.key, me), pin: pins[it.key] || '' });
   }) };
 }
 function isHidden_(c) { return c.Hidden === true || c.Hidden === 'TRUE'; }
@@ -535,4 +543,57 @@ function hide_(req) {
     set_(TAB.comments, c._row, 'Hidden by', req.hidden !== false ? a['Account ID'] : '');
     return thread_({ item: c.Item, token: req.token });
   });
+}
+
+/* ── Where an item is (|S9-P17) ── */
+
+function num_(v) { var n = Number(v); return v === '' || v == null || isNaN(n) ? null : n; }
+function placeRow_(key) { return rows_(TAB.places).filter(function (p) { return p.Item === key; })[0] || null; }
+// An item's place. Everyone gets the approved pin, or none. An admin also gets a pin not yet approved, and a
+// suggestion found from the item's address the first time an admin opens it; a suggestion is never public.
+function place_(req) {
+  var it = itemByKey_(String(req.item || '')), me = accountOf_(req.token, false), admin = !!(me && me.Role === 'Admin');
+  if (/^ev\|/.test(it.key)) throw new Error('An event\'s place is in its own words.');
+  var p = placeRow_(it.key);
+  if (admin && (!p || num_(p['Suggested lat']) === null) && !(p && p['Suggested from'])) p = suggest_(it, p);
+  var out = { item: it.key, pin: null, state: p ? String(p.State || '') : '' };
+  if (p && num_(p.Lat) !== null && (p.State === 'Approved' || admin)) out.pin = { lat: num_(p.Lat), lng: num_(p.Lng) };
+  if (!admin && out.state !== 'Approved') out.state = '';
+  if (admin) out.suggestion = p && num_(p['Suggested lat']) !== null ? { lat: num_(p['Suggested lat']), lng: num_(p['Suggested lng']), from: String(p['Suggested from'] || '') } : null;
+  return out;
+}
+// A spot from the item's address, by Google's geocoder in Apps Script, inside the city. Kept, so it's looked
+// for once; an address like "Citywide / See Subject" isn't looked for at all. A failure only means no suggestion.
+function suggest_(it, p) {
+  var addr = String(it.address || '').trim(), found = null, from = 'none';
+  if (addr && !/citywide|see subject/i.test(addr)) {
+    try {
+      var g = Maps.newGeocoder().setBounds(CITY_BOUNDS.s, CITY_BOUNDS.w, CITY_BOUNDS.n, CITY_BOUNDS.e).geocode(addr + ', Montgomery, AL');
+      var r = g && g.status === 'OK' && g.results && g.results[0];
+      var loc = r && r.geometry && r.geometry.location;
+      if (loc && loc.lat >= CITY_BOUNDS.s && loc.lat <= CITY_BOUNDS.n && loc.lng >= CITY_BOUNDS.w && loc.lng <= CITY_BOUNDS.e) { found = loc; from = addr; }
+    } catch (err) { console.log('geocode: ' + err); return p; }
+  }
+  return withLock_(function () {
+    var row = placeRow_(it.key);
+    var vals = { 'Suggested lat': found ? found.lat : '', 'Suggested lng': found ? found.lng : '', 'Suggested from': from };
+    if (row) Object.keys(vals).forEach(function (h) { set_(TAB.places, row._row, h, vals[h]); });
+    else append_(TAB.places, Object.assign({ Item: it.key, Lat: '', Lng: '', State: '', By: '', At: '' }, vals));
+    return placeRow_(it.key);
+  });
+}
+// An admin places an item's pin: Save keeps it for admins only; Approve makes it public (|S9-P17).
+function savePlace_(req) {
+  var a = adminOf_(req, 'place a pin'), it = itemByKey_(String(req.item || ''));
+  if (/^ev\|/.test(it.key)) throw new Error('An event\'s place is in its own words.');
+  var lat = num_(req.lat), lng = num_(req.lng);
+  if (lat === null || lng === null || lat < -90 || lat > 90 || lng < -180 || lng > 180) throw new Error('Put the pin on the map first.');
+  lat = Math.round(lat * 1e6) / 1e6; lng = Math.round(lng * 1e6) / 1e6;
+  withLock_(function () {
+    var row = placeRow_(it.key), state = req.approve === true ? 'Approved' : 'Draft';
+    var vals = { Lat: lat, Lng: lng, State: state, By: a['Account ID'], At: new Date() };
+    if (row) Object.keys(vals).forEach(function (h) { set_(TAB.places, row._row, h, vals[h]); });
+    else append_(TAB.places, Object.assign({ Item: it.key, 'Suggested lat': '', 'Suggested lng': '', 'Suggested from': '' }, vals));
+  });
+  return place_(req);
 }

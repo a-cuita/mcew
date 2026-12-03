@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its eight tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events', said);
+check('setup makes the community Sheet with its nine tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -177,6 +177,34 @@ check('removed: the Dec 15 meeting is off the calendar', !mOn('2026-12-15', 'Cit
 check('an event that isn\'t there: says so', /isn't on the calendar now/.test(api('event', { id: 'Enope' }).error), null);
 check('the meetings list in date order, the bodies first on a day, then events', api('meetings').data.meetings.map(x => x.date.slice(5) + ' ' + (x.title || x.body)).join(' / ') ===
   '12-01 City Council / 12-10 Planning Commission / 12-12 Creek clean-up / 12-17 Board of Adjustment', api('meetings').data.meetings);
+// Where an item is (|S9-P17): a pin an admin places, public only once approved; a suggestion from the address.
+g.__places['40 East Fleming Road'] = { lat: 32.3601, lng: -86.2502 };
+g.__places['1401 North Decatur Street'] = { lat: 33.9, lng: -84.4 };   // found, but outside the city
+const pk = '2026-12-01|City Council|7';
+const pa = api('place', { token: A, item: pk }).data;
+check('an admin opens an item\'s map: a suggestion from its address, looked for inside Montgomery, and no pin yet', pa.pin === null && pa.suggestion.lat === 32.3601 && pa.suggestion.from === '40 East Fleming Road' &&
+  g.__geocoded.join() === '40 East Fleming Road, Montgomery, AL', [pa, g.__geocoded]);
+api('place', { token: A, item: pk });
+check('…the suggestion is kept, so it\'s looked for once', g.__geocoded.length === 1, g.__geocoded);
+const pm = api('place', { token: ana, item: pk }).data;
+check('a member: no pin, and never the suggestion', pm.pin === null && !('suggestion' in pm) && pm.state === '', pm);
+check('a member can\'t place a pin', /Only an admin can place a pin/.test(api('savePlace', { token: ana, item: pk, lat: 32.36, lng: -86.25 }).error), null);
+check('a pin needs a spot on the map', /Put the pin on the map first/.test(api('savePlace', { token: A, item: pk, lat: '', lng: -86.25 }).error), null);
+const ps = api('savePlace', { token: A, item: pk, lat: 32.36012345678, lng: -86.2533 }).data;
+check('Save: the admin\'s pin, not public yet', ps.pin.lat === 32.360123 && ps.state === 'Draft' && api('place', { token: ana, item: pk }).data.pin === null, ps);
+const itm = t => api('meeting', { token: t, body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === pk).pin;
+check('…an admin sees it marked on the agenda; a member and someone signed out don\'t', itm(A) === 'Draft' && itm(ana) === '' && itm('') === '', [itm(A), itm(ana)]);
+api('savePlace', { token: A, item: pk, lat: 32.3611, lng: -86.2540, approve: true });
+const pub = api('place', { item: pk }).data;
+check('Approve: public, to anyone, signed in or not', pub.pin.lat === 32.3611 && pub.state === 'Approved' && itm('') === 'Approved' && !('suggestion' in pub), pub);
+api('savePlace', { token: A, item: pk, lat: 32.3611, lng: -86.2540 });
+check('Save again: back to admins only', api('place', { item: pk }).data.pin === null && itm('') === '', null);
+const pc = api('place', { token: A, item: '2026-12-01|City Council|3' }).data;
+check('an address the geocoder can\'t find: no suggestion', pc.suggestion === null && g.__geocoded.length === 2, pc);
+const pd = api('place', { token: A, item: '2026-12-17|Board of Adjustment|3' }).data;
+check('a spot found outside the city isn\'t suggested', pd.suggestion === null, pd);
+check('an event has no pin: its place is in its words', /its own words/.test(api('place', { token: A, item: 'ev|' + ev.id }).error), null);
+check('the Places tab: one row an item', book.sheets.Places.data.length === 4, book.sheets.Places.data.length);
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);

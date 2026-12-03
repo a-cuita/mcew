@@ -111,3 +111,16 @@ main { max-width: 820px; margin: 0 auto; padding: 16px 16px 32px; }
 .toast.bad { background: var(--err); color: #fff; }
 /* The comment a report email's link points to. */
 .comment.flash { background: var(--today); border-radius: 8px; box-shadow: 0 0 0 3px var(--today); }
+
+/* An item's ⋯ and the map (|S9-P17). */
+.item-top .more { margin-left: auto; padding: 2px 10px; font-weight: 800; letter-spacing: 0.1em; }
+.item-top .outcome + .more { margin-left: 6px; }
+.menu { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sheet.wide { width: min(640px, 100%); }
+.words { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; font-size: 0.93rem; margin: 4px 0 8px; padding: 6px 8px; background: var(--bg); border-radius: 8px; }
+.map { height: min(52vh, 380px); border-radius: 10px; border: 1px solid var(--line); margin-top: 8px; z-index: 0; }
+.find { display: flex; gap: 6px; }
+.find input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.results { list-style: none; margin: 6px 0 0; padding: 0; max-height: 9em; overflow-y: auto; }
+.results .btn.link { text-align: left; padding: 4px 0; }
+a.btn { text-decoration: none; display: inline-block; }

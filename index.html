@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCEW · Montgomery Civic & Enviro Watch</title>
 <meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <header class="top">
@@ -73,10 +73,37 @@
   </form>
 </div>
 
+<!-- Where an item is (|S9-P17): the map, from an item's ⋯. An admin searches, places the pin, and approves it. -->
+<div class="scrim" id="mapsheet" hidden>
+  <div class="sheet wide" role="dialog" aria-labelledby="mp-head">
+    <h2 id="mp-head">Map</h2>
+    <p class="words" id="mp-words"></p>
+    <div id="mp-admin" hidden>
+      <form class="find" id="mp-find" novalidate>
+        <input id="mp-q" placeholder="Search an address or a place" aria-label="Search an address or a place" maxlength="120">
+        <button class="btn" id="mp-go" type="submit">Search</button>
+      </form>
+      <ul class="results" id="mp-results"></ul>
+    </div>
+    <div id="mp-map" class="map"></div>
+    <p class="muted" id="mp-say" role="status"></p>
+    <div class="row" id="mp-dir" hidden>
+      <a class="btn small" id="mp-apple" target="_blank" rel="noopener">Directions in Apple Maps</a>
+      <a class="btn small" id="mp-google" target="_blank" rel="noopener">Directions in Google Maps</a>
+    </div>
+    <div class="row">
+      <button class="btn" id="mp-suggest" type="button" hidden>Use the suggestion</button>
+      <button class="btn" id="mp-save" type="button">Save</button>
+      <button class="btn primary" id="mp-approve" type="button">Approve</button>
+      <button class="btn" id="mp-close" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <footer class="foot">MCEW is a community project. Agenda items come from the City of Montgomery's published agendas.</footer>
 <script src="config.js?v=1"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
