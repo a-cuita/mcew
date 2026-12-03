@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCEW · Montgomery Civic & Enviro Watch</title>
+<meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
+<style>
+  :root { --bg: #f6f7f9; --card: #ffffff; --text: #1f2933; --dim: #5f6b7a; --line: #d9dee5; --cc: #1d4ed8; --pc: #047857; --boa: #b45309; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #1a1f26; --text: #e6e9ee; --dim: #9aa5b4; --line: #2c333d; --cc: #7aa2ff; --pc: #4cc9a0; --boa: #f0a64a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  .sub { color: var(--dim); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 14px; }
+  .card h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  .bodies { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .bodies li { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .cc { background: var(--cc); } .pc { background: var(--pc); } .boa { background: var(--boa); }
+  .muted { color: var(--dim); font-size: 0.95rem; }
+  footer { color: var(--dim); font-size: 0.85rem; margin-top: 28px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MCEW</h1>
+  <p class="sub">Montgomery Civic &amp; Enviro Watch</p>
+
+  <section class="card">
+    <h2>The City's meetings, item by item</h2>
+    <p>A calendar of Montgomery's public meetings. Open one to see its agenda, each item on its own, and talk about the items with your neighbours.</p>
+    <ul class="bodies">
+      <li><span class="dot cc"></span>City Council</li>
+      <li><span class="dot pc"></span>Planning Commission</li>
+      <li><span class="dot boa"></span>Board of Adjustment</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Coming next</h2>
+    <p class="muted">The meetings calendar, each meeting's agenda, and signing in with your email to comment.</p>
+  </section>
+
+  <footer>MCEW is a community project. Agenda items come from the City of Montgomery's published agendas.</footer>
+</main>
+</body>
+</html>
