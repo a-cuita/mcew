@@ -1,0 +1,5 @@
+# Private settings for the backend (the tracker Sheet's id, admin emails): pushed to Apps Script, never to GitHub.
+backend/Local.js
+backend/.clasp.json
+node_modules/
+test/shots/

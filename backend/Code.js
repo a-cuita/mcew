@@ -1,0 +1,344 @@
+/* MCEW Public: the backend of the public site (a-cuita.github.io/mcew).
+ *
+ * It reads the tracker's docket, only its public columns, and never writes to it.
+ * Its own Sheet ("MCEW Public — community", made by setup()) holds the people who
+ * sign in, their comments and reactions, and reports. Private settings (the
+ * tracker Sheet's id, the admins' emails) are in Local.js, which stays out of GitHub.
+ *
+ * The page calls doPost with {action, ...}; every answer is {ok, data} or {ok:false, error}.
+ */
+
+var BODIES = ['City Council', 'Planning Commission', 'Board of Adjustment'];
+// The docket's public columns, by heading. Priorities, stances, notes and drafts are the tracker's own.
+var PUBLIC_COLS = { body: 'Meeting Body', date: 'Meeting Date', item: 'Item #', caseId: 'Case / Docket ID', address: 'Property Address / Location',
+  zoning: 'Zoning District', presentedBy: 'Presented By', representing: 'Representing', subject: 'Subject / Request Summary',
+  outcome: 'Outcome', vote: 'Vote', source: 'Source' };
+var TAB = {
+  accounts: { name: 'Accounts', head: ['Account ID', 'Email', 'Name', 'Role', 'State', 'Created', 'Last seen'] },
+  codes: { name: 'Codes', head: ['Email', 'Code hash', 'Expires', 'Tries', 'Asked'] },
+  sessions: { name: 'Sessions', head: ['Token hash', 'Account ID', 'Created', 'Last used'] },
+  comments: { name: 'Comments', head: ['Comment ID', 'Item', 'Parent', 'Account ID', 'Text', 'Created', 'Hidden', 'Hidden by'] },
+  reactions: { name: 'Reactions', head: ['Target', 'Account ID', 'Reaction', 'At'] },
+  reports: { name: 'Reports', head: ['Comment ID', 'Account ID', 'At', 'Why'] }
+};
+var REACTIONS = ['👍', '❤️', '‼️'];
+var LIMITS = { commentsAnHour: 10, codesPerQuarterHour: 3, codeMinutes: 15, codeTries: 5, textMax: 2000, nameMax: 40, sessionDays: 180 };
+
+function local_() { return typeof LOCAL !== 'undefined' ? LOCAL : {}; }
+
+/* ── The web app ── */
+
+function doGet() {
+  return out_({ ok: true, data: { name: 'MCEW Public', site: local_().SITE_URL || '' } });
+}
+function doPost(e) {
+  var req;
+  try { req = JSON.parse(e && e.postData ? e.postData.contents : '{}'); } catch (err) { return out_({ ok: false, error: 'That request wasn\'t readable.' }); }
+  var fn = ACTIONS[String(req.action || '')];
+  if (!fn) return out_({ ok: false, error: 'Unknown request.' });
+  try { return out_({ ok: true, data: fn(req) }); }
+  catch (err) { return out_({ ok: false, error: String(err.message || err), code: err.code || '' }); }
+}
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+var ACTIONS = {
+  meetings: meetings_,
+  meeting: meeting_,
+  thread: thread_,
+  askCode: askCode_,
+  verify: verify_,
+  me: me_,
+  signOut: signOut_,
+  comment: comment_,
+  react: react_,
+  report: report_,
+  hide: hide_
+};
+
+/* ── Setup: run once from the editor, by the owner ── */
+
+// Makes the community Sheet (if there isn't one) and its tabs, and checks the tracker can be read.
+function setup() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('COMMUNITY_SHEET_ID');
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('MCEW Public — community');
+  if (!id) props.setProperty('COMMUNITY_SHEET_ID', ss.getId());
+  Object.keys(TAB).forEach(function (k) { tab_(ss, TAB[k]); });
+  var items = docket_(true);
+  return 'Community Sheet: ' + ss.getUrl() + ' · the docket reads ' + items.length + ' items at ' + BODIES.join(', ') + '.';
+}
+
+/* ── Sheets ── */
+
+function community_() {
+  var id = PropertiesService.getScriptProperties().getProperty('COMMUNITY_SHEET_ID');
+  if (!id) throw new Error('The site isn\'t set up yet.');
+  return SpreadsheetApp.openById(id);
+}
+function tab_(ss, t) {
+  var sh = ss.getSheetByName(t.name);
+  if (!sh) {
+    sh = ss.insertSheet(t.name);
+    sh.getRange(1, 1, 1, t.head.length).setValues([t.head]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+// Every row of a tab as objects by heading, with its row number.
+function rows_(t) {
+  var sh = tab_(community_(), t), v = sh.getDataRange().getValues();
+  return v.slice(1).map(function (r, i) {
+    var o = { _row: i + 2 };
+    t.head.forEach(function (h, j) { o[h] = r[j]; });
+    return o;
+  }).filter(function (o) { return o[t.head[0]] !== '' && o[t.head[0]] != null; });
+}
+function append_(t, obj) {
+  var sh = tab_(community_(), t);
+  sh.appendRow(t.head.map(function (h) { return obj[h] == null ? '' : obj[h]; }));
+}
+function set_(t, row, heading, value) {
+  tab_(community_(), t).getRange(row, t.head.indexOf(heading) + 1).setValue(value);
+}
+function withLock_(work) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try { return work(); } finally { lock.releaseLock(); }
+}
+function ms_(v) { return v instanceof Date ? v.getTime() : (Date.parse(String(v || '')) || 0); }
+function clean_(v, max) { return String(v == null ? '' : v).replace(/\r\n/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max); }
+function hash_(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+function day_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'America/Chicago', 'yyyy-MM-dd');
+  var s = String(v || '').trim(), m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s) || null, us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  if (us) return us[3] + '-' + ('0' + us[1]).slice(-2) + '-' + ('0' + us[2]).slice(-2);
+  return '';
+}
+
+/* ── The docket: its public columns, read only ── */
+
+// Each agenda item at the three bodies, by its key (date|body|item). Kept five minutes.
+function docket_(fresh) {
+  var cache = CacheService.getScriptCache(), had = fresh ? null : cache.get('docket');
+  if (had) return JSON.parse(had);
+  var id = local_().TRACKER_SHEET_ID;
+  if (!id) throw new Error('The site isn\'t set up yet.');
+  var sh = SpreadsheetApp.openById(id).getSheetByName('Master Docket Tracker');
+  if (!sh) throw new Error('The docket isn\'t where it was.');
+  var v = sh.getDataRange().getValues(), h = -1;
+  for (var r = 0; r < Math.min(v.length, 15); r++) if (v[r].indexOf('Meeting Body') !== -1) { h = r; break; }
+  if (h === -1) throw new Error('The docket\'s headings aren\'t where they were.');
+  var col = {};
+  Object.keys(PUBLIC_COLS).forEach(function (k) { col[k] = v[h].indexOf(PUBLIC_COLS[k]); });
+  var items = [], seen = {};
+  v.slice(h + 1).forEach(function (row) {
+    var g = function (k) { return col[k] === -1 ? '' : row[col[k]]; };
+    var body = String(g('body') || '').trim(), date = day_(g('date'));
+    if (BODIES.indexOf(body) === -1 || !date) return;
+    var it = {};
+    Object.keys(PUBLIC_COLS).forEach(function (k) { it[k] = k === 'date' ? date : clean_(g(k), 3000); });
+    it.body = body;
+    var key = date + '|' + body + '|' + (it.item || ('#' + it.caseId));
+    if (seen[key]) key += '|' + (++seen[key]); else seen[key] = 1;
+    it.key = key;
+    items.push(it);
+  });
+  try { cache.put('docket', JSON.stringify(items), 300); } catch (e) { /* too big to keep: read again next time */ }
+  return items;
+}
+function itemByKey_(key) {
+  var it = docket_().filter(function (x) { return x.key === key; })[0];
+  if (!it) throw new Error('That agenda item isn\'t on the docket now.');
+  return it;
+}
+
+/* ── Who's signed in ── */
+
+function accountOf_(token, need) {
+  var t = String(token || '');
+  if (!t) { if (need) { var e = new Error('Sign in first.'); e.code = 'signed-out'; throw e; } return null; }
+  var h = hash_(t), s = rows_(TAB.sessions).filter(function (x) { return x['Token hash'] === h; })[0];
+  var a = s && rows_(TAB.accounts).filter(function (x) { return x['Account ID'] === s['Account ID']; })[0];
+  if (!a || a.State === 'Blocked' || Date.now() - ms_(s['Last used']) > LIMITS.sessionDays * 864e5) {
+    if (need) { var e2 = new Error('Sign in again.'); e2.code = 'signed-out'; throw e2; }
+    return null;
+  }
+  if (Date.now() - ms_(s['Last used']) > 36e5) set_(TAB.sessions, s._row, 'Last used', new Date());
+  return a;
+}
+function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: a.Role === 'Admin' } : null; }
+function emailOf_(v) {
+  var e = String(v || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 120) throw new Error('That doesn\'t look like an email address.');
+  return e;
+}
+
+// A 6-digit code by email, good for 15 minutes. It says the same whether or not the email has an account.
+function askCode_(req) {
+  var email = emailOf_(req.email);
+  return withLock_(function () {
+    var mine = rows_(TAB.codes).filter(function (c) { return c.Email === email; });
+    var recent = mine.filter(function (c) { return Date.now() - ms_(c.Asked) < 15 * 6e4; });
+    if (recent.length >= LIMITS.codesPerQuarterHour) throw new Error('That\'s ' + LIMITS.codesPerQuarterHour + ' codes in 15 minutes. Use the newest one, or wait a little.');
+    var code = String(Math.floor(100000 + Math.random() * 900000));
+    append_(TAB.codes, { Email: email, 'Code hash': hash_(email + '|' + code), Expires: new Date(Date.now() + LIMITS.codeMinutes * 6e4), Tries: 0, Asked: new Date() });
+    MailApp.sendEmail({ to: email, name: 'MCEW', subject: 'Your MCEW sign-in code: ' + code,
+      body: 'Your code to sign in to MCEW, Montgomery Civic & Enviro Watch: ' + code + '\n\nIt works for ' + LIMITS.codeMinutes + ' minutes. If you didn\'t ask for it, you can ignore this email.\n\n' + (local_().SITE_URL || '') });
+    return { sent: true, minutes: LIMITS.codeMinutes };
+  });
+}
+// The code, then (the first time) a name to show beside your comments.
+function verify_(req) {
+  var email = emailOf_(req.email), code = String(req.code || '').replace(/\D/g, '');
+  return withLock_(function () {
+    var c = rows_(TAB.codes).filter(function (x) { return x.Email === email && ms_(x.Expires) > Date.now(); }).pop();
+    if (!c) throw new Error('That code has run out. Ask for a new one.');
+    if (Number(c.Tries) >= LIMITS.codeTries) throw new Error('Too many tries. Ask for a new code.');
+    if (c['Code hash'] !== hash_(email + '|' + code)) {
+      set_(TAB.codes, c._row, 'Tries', Number(c.Tries) + 1);
+      throw new Error('That isn\'t the code we sent.');
+    }
+    var a = rows_(TAB.accounts).filter(function (x) { return x.Email === email; })[0];
+    if (a && a.State === 'Blocked') throw new Error('This account can\'t sign in.');
+    if (!a) {
+      var name = clean_(req.name, LIMITS.nameMax).replace(/\s+/g, ' ');
+      if (!name) return { needName: true };
+      if (name.length < 2) throw new Error('Your name needs at least 2 letters.');
+      var admins = (local_().ADMIN_EMAILS || []).map(function (x) { return String(x).toLowerCase(); });
+      a = { 'Account ID': 'P' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Email: email, Name: name, Role: admins.indexOf(email) !== -1 ? 'Admin' : 'Member', State: 'Active', Created: new Date(), 'Last seen': new Date() };
+      append_(TAB.accounts, a);
+    } else {
+      set_(TAB.accounts, a._row, 'Last seen', new Date());
+    }
+    set_(TAB.codes, c._row, 'Expires', new Date(0));   // a code works once
+    var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+    append_(TAB.sessions, { 'Token hash': hash_(token), 'Account ID': a['Account ID'], Created: new Date(), 'Last used': new Date() });
+    return { token: token, me: meOut_(a) };
+  });
+}
+function me_(req) { return { me: meOut_(accountOf_(req.token, false)) }; }
+function signOut_(req) {
+  var h = hash_(String(req.token || ''));
+  withLock_(function () {
+    rows_(TAB.sessions).filter(function (s) { return s['Token hash'] === h; }).forEach(function (s) { set_(TAB.sessions, s._row, 'Last used', new Date(0)); });
+  });
+  return { me: null };
+}
+
+/* ── The calendar and a meeting ── */
+
+// Every meeting of the three bodies: its day, its body, how many items and comments.
+function meetings_() {
+  var items = docket_(), comments = rows_(TAB.comments), byItem = {};
+  comments.forEach(function (c) { if (c.Hidden !== true && c.Hidden !== 'TRUE') byItem[c.Item] = (byItem[c.Item] || 0) + 1; });
+  var m = {};
+  items.forEach(function (it) {
+    var k = it.date + '|' + it.body;
+    m[k] = m[k] || { date: it.date, body: it.body, items: 0, comments: 0 };
+    m[k].items++;
+    m[k].comments += byItem[it.key] || 0;
+  });
+  return { meetings: Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : BODIES.indexOf(a.body) - BODIES.indexOf(b.body); }), bodies: BODIES };
+}
+// One meeting's agenda, item by item, each with its comment count and reactions.
+function meeting_(req) {
+  var date = day_(req.date), body = String(req.body || '');
+  var items = docket_().filter(function (it) { return it.date === date && it.body === body; });
+  if (!items.length) throw new Error('There\'s no ' + body + ' meeting on ' + date + ' on the docket.');
+  var me = accountOf_(req.token, false), comments = rows_(TAB.comments), reactions = rows_(TAB.reactions);
+  items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
+  return { date: date, body: body, me: meOut_(me), items: items.map(function (it) {
+    return Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
+      reactions: tally_(reactions, 'i:' + it.key, me) });
+  }) };
+}
+function isHidden_(c) { return c.Hidden === true || c.Hidden === 'TRUE'; }
+function tally_(reactions, target, me) {
+  var out = {};
+  REACTIONS.forEach(function (r) { out[r] = { n: 0, mine: false }; });
+  reactions.filter(function (x) { return x.Target === target; }).forEach(function (x) {
+    if (!out[x.Reaction]) return;
+    out[x.Reaction].n++;
+    if (me && x['Account ID'] === me['Account ID']) out[x.Reaction].mine = true;
+  });
+  return out;
+}
+
+/* ── Comments ── */
+
+// An item's comments, oldest first, each with its replies; a hidden one shows as hidden (its text to admins only).
+function thread_(req) {
+  var it = itemByKey_(String(req.item || '')), me = accountOf_(req.token, false), admin = !!(me && me.Role === 'Admin');
+  var names = {};
+  rows_(TAB.accounts).forEach(function (a) { names[a['Account ID']] = a.Name; });
+  var reactions = rows_(TAB.reactions);
+  var all = rows_(TAB.comments).filter(function (c) { return c.Item === it.key; }).sort(function (a, b) { return ms_(a.Created) - ms_(b.Created); });
+  var view = function (c) {
+    var hidden = isHidden_(c);
+    return { id: c['Comment ID'], parent: c.Parent || '', name: names[c['Account ID']] || 'Someone', at: ms_(c.Created), mine: !!(me && c['Account ID'] === me['Account ID']),
+      hidden: hidden, text: hidden && !admin ? '' : String(c.Text), reactions: tally_(reactions, 'c:' + c['Comment ID'], me), replies: [] };
+  };
+  var top = all.filter(function (c) { return !c.Parent; }).map(view), byId = {};
+  top.forEach(function (c) { byId[c.id] = c; });
+  all.filter(function (c) { return c.Parent; }).forEach(function (c) { if (byId[c.Parent]) byId[c.Parent].replies.push(view(c)); });
+  return { item: it, me: meOut_(me), comments: top, itemReactions: tally_(reactions, 'i:' + it.key, me) };
+}
+function comment_(req) {
+  var a = accountOf_(req.token, true), it = itemByKey_(String(req.item || ''));
+  var text = clean_(req.text, LIMITS.textMax + 1);
+  if (text.length < 1) throw new Error('Write something first.');
+  if (text.length > LIMITS.textMax) throw new Error('A comment is ' + LIMITS.textMax.toLocaleString() + ' characters at most.');
+  return withLock_(function () {
+    var all = rows_(TAB.comments);
+    var parent = String(req.parent || '');
+    if (parent) {
+      var p = all.filter(function (c) { return c['Comment ID'] === parent; })[0];
+      if (!p || p.Item !== it.key) throw new Error('That comment isn\'t on this item.');
+      if (p.Parent) parent = p.Parent;   // replies stay one level deep
+    }
+    if (all.filter(function (c) { return c['Account ID'] === a['Account ID'] && Date.now() - ms_(c.Created) < 36e5; }).length >= LIMITS.commentsAnHour)
+      throw new Error('That\'s ' + LIMITS.commentsAnHour + ' comments this hour. Try again a little later.');
+    append_(TAB.comments, { 'Comment ID': 'C' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Item: it.key, Parent: parent, 'Account ID': a['Account ID'], Text: text, Created: new Date(), Hidden: false });
+    return thread_({ item: it.key, token: req.token });
+  });
+}
+// A reaction on an item (i:key) or a comment (c:id); pressing it again takes it back.
+function react_(req) {
+  var a = accountOf_(req.token, true), target = String(req.target || ''), r = String(req.reaction || '');
+  if (REACTIONS.indexOf(r) === -1) throw new Error('React with one of ' + REACTIONS.join(' ') + '.');
+  var item;
+  if (/^i:/.test(target)) item = itemByKey_(target.slice(2)).key;
+  else if (/^c:/.test(target)) {
+    var c = rows_(TAB.comments).filter(function (x) { return x['Comment ID'] === target.slice(2); })[0];
+    if (!c) throw new Error('That comment isn\'t here now.');
+    item = c.Item;
+  } else throw new Error('React to what?');
+  return withLock_(function () {
+    var had = rows_(TAB.reactions).filter(function (x) { return x.Target === target && x['Account ID'] === a['Account ID'] && x.Reaction === r; })[0];
+    if (had) tab_(community_(), TAB.reactions).deleteRow(had._row);
+    else append_(TAB.reactions, { Target: target, 'Account ID': a['Account ID'], Reaction: r, At: new Date() });
+    return thread_({ item: item, token: req.token });
+  });
+}
+function report_(req) {
+  var a = accountOf_(req.token, true), id = String(req.commentId || '');
+  if (!rows_(TAB.comments).some(function (c) { return c['Comment ID'] === id; })) throw new Error('That comment isn\'t here now.');
+  withLock_(function () { append_(TAB.reports, { 'Comment ID': id, 'Account ID': a['Account ID'], At: new Date(), Why: clean_(req.why, 300) }); });
+  return { reported: true };
+}
+// An admin hides a comment, or shows it again. Its text stays in the Sheet.
+function hide_(req) {
+  var a = accountOf_(req.token, true);
+  if (a.Role !== 'Admin') throw new Error('Only an admin can hide a comment.');
+  return withLock_(function () {
+    var c = rows_(TAB.comments).filter(function (x) { return x['Comment ID'] === String(req.commentId || ''); })[0];
+    if (!c) throw new Error('That comment isn\'t here now.');
+    set_(TAB.comments, c._row, 'Hidden', req.hidden !== false);
+    set_(TAB.comments, c._row, 'Hidden by', req.hidden !== false ? a['Account ID'] : '');
+    return thread_({ item: c.Item, token: req.token });
+  });
+}

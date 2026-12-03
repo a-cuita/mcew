@@ -1,0 +1,318 @@
+/* MCEW's public page: the meetings calendar, a meeting's agenda item by item, comments,
+ * reactions, and signing in with an emailed code. Plain JavaScript; every bit of text
+ * that came from a person is set with textContent, never as HTML. */
+(function () {
+  'use strict';
+  var BODIES = { 'City Council': { abbr: 'CC', cls: 'cc', slug: 'city-council' }, 'Planning Commission': { abbr: 'PC', cls: 'pc', slug: 'planning-commission' },
+    'Board of Adjustment': { abbr: 'BOA', cls: 'boa', slug: 'board-of-adjustment' } };
+  var REACTIONS = ['👍', '❤️', '‼️'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var state = { token: store('get', 'mcew-token') || '', me: null, meetings: null, month: null, open: {}, replyTo: {} };
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ── Small helpers ── */
+  function store(op, k, v) {
+    try { if (op === 'get') return localStorage.getItem(k); if (op === 'set') localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { return null; }
+    return null;
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function button(label, cls, go) { var b = el('button', 'btn ' + (cls || ''), label); b.type = 'button'; b.addEventListener('click', go); return b; }
+  function dayOf(s) { var p = String(s).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); }
+  function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function longDay(s) { return dayOf(s).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); }
+  function shortDay(s) { return dayOf(s).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); }
+  function ago(ms) {
+    var s = Math.max(0, (Date.now() - ms) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+    return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  function bodyBySlug(slug) { for (var b in BODIES) if (BODIES[b].slug === slug) return b; return ''; }
+
+  /* ── The backend ── */
+  function api(action, body) {
+    if (!window.MCEW_API) return Promise.reject(Object.assign(new Error('not-connected'), { code: 'not-connected' }));
+    var req = Object.assign({ action: action, token: state.token }, body || {});
+    return fetch(window.MCEW_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(req) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.ok) return j.data;
+        if (j.code === 'signed-out') signedOut();
+        throw Object.assign(new Error(j.error || 'Something went wrong.'), { code: j.code });
+      });
+  }
+  function failed(box, err) {
+    box.textContent = '';
+    box.appendChild(el('p', 'err', err.code === 'not-connected' ? 'The calendar connects once its backend is deployed.' : err.message || 'Something went wrong. Try again.'));
+  }
+
+  /* ── Who's signed in ── */
+  function drawWho() {
+    var w = $('who');
+    w.textContent = '';
+    if (state.me) {
+      w.appendChild(el('span', 'me', state.me.name + (state.me.admin ? ' · admin' : '')));
+      w.appendChild(button('Sign out', 'small', function () { api('signOut').catch(function () {}); signedOut(); route(); }));
+    } else {
+      w.appendChild(button('Sign in', 'small primary', openSignIn));
+    }
+  }
+  function signedOut() { state.token = ''; state.me = null; store('del', 'mcew-token'); drawWho(); }
+  var si = { step: 'email', after: null };
+  function openSignIn(after) {
+    si.step = 'email'; si.after = typeof after === 'function' ? after : null;
+    $('si-email-row').hidden = false; $('si-code-row').hidden = true; $('si-name-row').hidden = true;
+    $('si-say').textContent = 'We\'ll email you a 6-digit code. No password.';
+    $('si-go').textContent = 'Send the code';
+    $('si-err').textContent = '';
+    $('signin').hidden = false;
+    $('si-email').focus();
+  }
+  function closeSignIn() { $('signin').hidden = true; }
+  $('si-cancel').addEventListener('click', closeSignIn);
+  $('signin').addEventListener('click', function (e) { if (e.target === $('signin')) closeSignIn(); });
+  $('signin-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var go = $('si-go'), email = $('si-email').value.trim();
+    go.disabled = true; $('si-err').textContent = '';
+    var done = function () { go.disabled = false; };
+    if (si.step === 'email') {
+      api('askCode', { email: email }).then(function (d) {
+        si.step = 'code';
+        $('si-email-row').hidden = true; $('si-code-row').hidden = false;
+        $('si-say').textContent = 'We sent a code to ' + email + '. It works for ' + d.minutes + ' minutes.';
+        $('si-go').textContent = 'Sign in';
+        $('si-code').value = ''; $('si-code').focus();
+      }, function (err) { $('si-err').textContent = err.message; }).then(done);
+      return;
+    }
+    api('verify', { email: email, code: $('si-code').value, name: si.step === 'name' ? $('si-name').value : '' }).then(function (d) {
+      if (d.needName) {
+        si.step = 'name';
+        $('si-code-row').hidden = true; $('si-name-row').hidden = false;
+        $('si-say').textContent = 'Welcome. What name should show beside your comments?';
+        $('si-go').textContent = 'Continue';
+        $('si-name').focus();
+        return;
+      }
+      state.token = d.token; state.me = d.me; store('set', 'mcew-token', d.token);
+      closeSignIn(); drawWho();
+      if (si.after) si.after(); else route();
+    }, function (err) { $('si-err').textContent = err.message; }).then(done);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('signin').hidden) closeSignIn(); });
+
+  /* ── The calendar ── */
+  function drawCalendar() {
+    var v = $('view');
+    v.textContent = '';
+    var intro = el('section', 'card intro');
+    intro.appendChild(el('h1', null, 'The City\'s meetings, item by item'));
+    intro.appendChild(el('p', 'muted', 'Open a meeting to see its agenda, each item on its own, and talk about the items with your neighbours.'));
+    var legend = el('div', 'legend');
+    Object.keys(BODIES).forEach(function (b) { var s = el('span', 'tag ' + BODIES[b].cls, b); legend.appendChild(s); });
+    intro.appendChild(legend);
+    v.appendChild(intro);
+    var cal = el('section', 'card'), list = el('section', 'card');
+    v.appendChild(cal); v.appendChild(list);
+    cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
+    var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
+    got.then(function (ms) {
+      if (!state.month) {
+        var t = new Date();
+        state.month = new Date(t.getFullYear(), t.getMonth(), 1);
+      }
+      drawMonth(cal, ms);
+      drawComing(list, ms);
+    }, function (err) { failed(cal, err); list.remove(); });
+  }
+  function drawMonth(box, ms) {
+    box.textContent = '';
+    var m = state.month, head = el('div', 'month-head');
+    head.appendChild(button('‹', 'small', function () { state.month = new Date(m.getFullYear(), m.getMonth() - 1, 1); drawMonth(box, ms); }));
+    head.appendChild(el('h2', null, MONTHS[m.getMonth()] + ' ' + m.getFullYear()));
+    head.appendChild(button('›', 'small', function () { state.month = new Date(m.getFullYear(), m.getMonth() + 1, 1); drawMonth(box, ms); }));
+    head.firstChild.setAttribute('aria-label', 'Last month'); head.lastChild.setAttribute('aria-label', 'Next month');
+    box.appendChild(head);
+    var grid = el('div', 'grid');
+    ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].forEach(function (d) { grid.appendChild(el('div', 'dow', d)); });
+    var first = new Date(m.getFullYear(), m.getMonth(), 1), days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate(), today = iso(new Date());
+    for (var i = 0; i < first.getDay(); i++) grid.appendChild(el('div', 'day empty'));
+    for (var d = 1; d <= days; d++) {
+      var key = iso(new Date(m.getFullYear(), m.getMonth(), d)), cell = el('div', 'day' + (key === today ? ' today' : ''));
+      cell.appendChild(el('span', 'num', String(d)));
+      ms.filter(function (x) { return x.date === key; }).forEach(function (x) {
+        var b = BODIES[x.body], chip = button(b.abbr, 'chip ' + b.cls, function () { location.hash = '#/m/' + x.date + '/' + b.slug; });
+        chip.title = x.body + ': ' + x.items + ' item' + (x.items === 1 ? '' : 's');
+        chip.setAttribute('aria-label', x.body + ', ' + longDay(x.date) + ', ' + x.items + ' items');
+        cell.appendChild(chip);
+      });
+      grid.appendChild(cell);
+    }
+    box.appendChild(grid);
+  }
+  function meetingRow(x) {
+    var b = BODIES[x.body], a = el('a', 'mrow');
+    a.href = '#/m/' + x.date + '/' + b.slug;
+    a.appendChild(el('span', 'tag ' + b.cls, b.abbr));
+    var t = el('span', 'mtext');
+    t.appendChild(el('strong', null, x.body));
+    t.appendChild(el('span', 'muted', shortDay(x.date) + ' · ' + x.items + ' item' + (x.items === 1 ? '' : 's') + (x.comments ? ' · 💬 ' + x.comments : '')));
+    a.appendChild(t);
+    return a;
+  }
+  function drawComing(box, ms) {
+    box.textContent = '';
+    var today = iso(new Date()), next = ms.filter(function (x) { return x.date >= today; }).slice(0, 8), past = ms.filter(function (x) { return x.date < today; }).slice(-3).reverse();
+    box.appendChild(el('h2', null, 'Coming up'));
+    if (!next.length) box.appendChild(el('p', 'muted', 'No meetings on the calendar yet.'));
+    next.forEach(function (x) { box.appendChild(meetingRow(x)); });
+    if (past.length) {
+      box.appendChild(el('h3', null, 'Recently'));
+      past.forEach(function (x) { box.appendChild(meetingRow(x)); });
+    }
+  }
+
+  /* ── A meeting: its agenda, item by item ── */
+  function drawMeeting(date, body) {
+    var v = $('view'), b = BODIES[body];
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var head = el('section', 'card');
+    head.appendChild(el('span', 'tag ' + (b ? b.cls : ''), body));
+    head.appendChild(el('h1', null, longDay(date)));
+    v.appendChild(head);
+    var items = el('div', 'items');
+    items.appendChild(el('p', 'muted', 'Loading the agenda…'));
+    v.appendChild(items);
+    api('meeting', { date: date, body: body }).then(function (d) {
+      items.textContent = '';
+      head.appendChild(el('p', 'muted', d.items.length + ' item' + (d.items.length === 1 ? '' : 's') + ' on the agenda.'));
+      d.items.forEach(function (it) { items.appendChild(itemCard(it)); });
+    }, function (err) { failed(items, err); });
+  }
+  function itemCard(it) {
+    var c = el('article', 'card item');
+    c.id = 'item-' + it.key.replace(/[^A-Za-z0-9]+/g, '-');
+    var top = el('div', 'item-top');
+    top.appendChild(el('span', 'num', it.item ? 'Item ' + it.item : 'Item'));
+    if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
+    if (it.outcome) top.appendChild(el('span', 'outcome', it.outcome + (it.vote ? ' · ' + it.vote : '')));
+    c.appendChild(top);
+    if (it.subject) c.appendChild(el('p', 'subject', it.subject));
+    var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
+    if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
+    if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
+    var bar = el('div', 'bar');
+    var reacts = el('div', 'reacts');
+    drawReacts(reacts, it.reactions, 'i:' + it.key, function (t) { drawReacts(reacts, t.itemReactions, 'i:' + it.key, null); });
+    bar.appendChild(reacts);
+    var thread = el('div', 'thread');
+    var tb = button('💬 ' + (it.comments ? it.comments + ' comment' + (it.comments === 1 ? '' : 's') : 'Comment'), 'small talk', function () {
+      state.open[it.key] = !state.open[it.key];
+      if (state.open[it.key]) loadThread(thread, it.key, tb); else thread.textContent = '';
+    });
+    bar.appendChild(tb);
+    c.appendChild(bar);
+    c.appendChild(thread);
+    if (state.open[it.key]) loadThread(thread, it.key, tb);
+    return c;
+  }
+  function drawReacts(box, tally, target, after) {
+    box.textContent = '';
+    REACTIONS.forEach(function (r) {
+      var t = tally && tally[r] ? tally[r] : { n: 0, mine: false };
+      var b = button(r + (t.n ? ' ' + t.n : ''), 'small react' + (t.mine ? ' on' : ''), function () {
+        if (!state.me) return openSignIn();
+        b.disabled = true;
+        api('react', { target: target, reaction: r }).then(function (d) {
+          if (target.indexOf('i:') === 0) drawReacts(box, d.itemReactions, target, after);
+          else if (after) after(d);
+        }, function (err) { b.disabled = false; alert(err.message); });
+      });
+      b.setAttribute('aria-pressed', t.mine ? 'true' : 'false');
+      box.appendChild(b);
+    });
+  }
+
+  /* ── An item's comments ── */
+  function loadThread(box, key, tb) {
+    box.textContent = '';
+    box.appendChild(el('p', 'muted', 'Loading the comments…'));
+    api('thread', { item: key }).then(function (d) { drawThread(box, key, d, tb); }, function (err) { failed(box, err); });
+  }
+  function drawThread(box, key, d, tb) {
+    box.textContent = '';
+    var shown = d.comments.reduce(function (n, c) { return n + (c.hidden ? 0 : 1) + c.replies.filter(function (r) { return !r.hidden; }).length; }, 0);
+    if (tb) tb.textContent = '💬 ' + (shown ? shown + ' comment' + (shown === 1 ? '' : 's') : 'Comment');
+    if (!d.comments.length) box.appendChild(el('p', 'muted', 'No comments yet. Start the conversation.'));
+    var redraw = function (t) { drawThread(box, key, t, tb); };
+    d.comments.forEach(function (c) {
+      var wrap = el('div', 'comment-wrap');
+      wrap.appendChild(commentEl(c, key, d, redraw));
+      c.replies.forEach(function (r) { var re = commentEl(r, key, d, redraw); re.classList.add('reply'); wrap.appendChild(re); });
+      box.appendChild(wrap);
+    });
+    var form = el('div', 'composer');
+    if (state.me) {
+      var to = state.replyTo[key];
+      if (to) {
+        var rt = el('div', 'replying', 'Replying to ' + to.name + ' ');
+        rt.appendChild(button('×', 'small', function () { delete state.replyTo[key]; redraw(d); }));
+        form.appendChild(rt);
+      }
+      var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.placeholder = to ? 'Your reply' : 'Add a comment';
+      ta.setAttribute('aria-label', to ? 'Your reply' : 'Add a comment');
+      form.appendChild(ta);
+      var err = el('p', 'err');
+      var post = button(to ? 'Reply' : 'Post', 'primary', function () {
+        post.disabled = true; err.textContent = '';
+        api('comment', { item: key, text: ta.value, parent: to ? to.id : '' }).then(function (t) { delete state.replyTo[key]; state.meetings = null; redraw(t); },
+          function (e) { post.disabled = false; err.textContent = e.message; });
+      });
+      form.appendChild(post); form.appendChild(err);
+      if (to) setTimeout(function () { ta.focus(); }, 0);
+    } else {
+      form.appendChild(button('Sign in to comment', 'primary', function () { openSignIn(function () { drawWho(); loadThread(box, key, tb); }); }));
+    }
+    box.appendChild(form);
+  }
+  function commentEl(c, key, d, redraw) {
+    var e = el('div', 'comment' + (c.hidden ? ' hidden-c' : ''));
+    e.id = 'c-' + c.id;
+    var h = el('div', 'c-head');
+    h.appendChild(el('strong', null, c.name));
+    h.appendChild(el('span', 'muted', ' · ' + ago(c.at)));
+    e.appendChild(h);
+    if (c.hidden && !c.text) e.appendChild(el('p', 'muted', 'Hidden by an admin.'));
+    else e.appendChild(el('p', 'c-text', c.text));
+    var acts = el('div', 'c-acts'), reacts = el('div', 'reacts');
+    drawReacts(reacts, c.reactions, 'c:' + c.id, redraw);
+    acts.appendChild(reacts);
+    if (state.me && !c.hidden) acts.appendChild(button('Reply', 'small link', function () { state.replyTo[key] = { id: c.id, name: c.name }; redraw(d); }));
+    if (state.me && !c.mine) acts.appendChild(button('Report', 'small link', function () {
+      var why = prompt('What\'s wrong with this comment? (optional)');
+      if (why === null) return;
+      api('report', { commentId: c.id, why: why }).then(function () { alert('Thanks. An admin will look at it.'); }, function (err) { alert(err.message); });
+    }));
+    if (state.me && state.me.admin) acts.appendChild(button(c.hidden ? 'Show' : 'Hide', 'small link', function () {
+      api('hide', { commentId: c.id, hidden: !c.hidden }).then(redraw, function (err) { alert(err.message); });
+    }));
+    e.appendChild(acts);
+    return e;
+  }
+
+  /* ── Routes: #/ is the calendar; #/m/YYYY-MM-DD/body is a meeting. ── */
+  function route() {
+    var m = /^#\/m\/(\d{4}-\d{2}-\d{2})\/([a-z-]+)/.exec(location.hash);
+    window.scrollTo(0, 0);
+    if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]));
+    else drawCalendar();
+  }
+  window.addEventListener('hashchange', route);
+  drawWho();
+  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); }, function () {});
+  route();
+})();

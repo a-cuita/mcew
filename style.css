@@ -1,0 +1,85 @@
+/* MCEW's public page. Phone first; light and dark. */
+:root { --bg: #f6f7f9; --card: #ffffff; --text: #1f2933; --dim: #5f6b7a; --line: #d9dee5; --accent: #1d4ed8; --err: #b42318;
+  --cc: #1d4ed8; --cc-bg: #e0e9ff; --pc: #047857; --pc-bg: #d9f5ea; --boa: #b45309; --boa-bg: #fdecd3; --today: #fff7d6; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111418; --card: #1a1f26; --text: #e6e9ee; --dim: #9aa5b4; --line: #2c333d; --accent: #7aa2ff; --err: #ff8a80;
+    --cc: #9db8ff; --cc-bg: #1e2a4a; --pc: #6fe0b8; --pc-bg: #133b30; --boa: #f5b467; --boa-bg: #42301a; --today: #2e2a17; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); }
+h1 { font-size: 1.35rem; margin: 4px 0 6px; }
+h2 { font-size: 1.1rem; margin: 0 0 8px; }
+h3 { font-size: 1rem; margin: 14px 0 6px; }
+.muted { color: var(--dim); font-size: 0.93rem; margin: 2px 0; }
+.err { color: var(--err); font-size: 0.93rem; margin: 6px 0 0; min-height: 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.brand { display: flex; flex-direction: column; text-decoration: none; color: var(--text); line-height: 1.2; min-width: 0; }
+.brand strong { font-size: 1.2rem; letter-spacing: 0.04em; }
+.brand span { font-size: 0.8rem; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#who { display: flex; align-items: center; gap: 8px; flex: none; }
+#who .me { font-size: 0.9rem; color: var(--dim); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+main { max-width: 820px; margin: 0 auto; padding: 16px 16px 32px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; }
+.btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .btn.primary { color: #0b1020; } }
+.btn.small { padding: 4px 10px; font-size: 0.9rem; }
+.btn.link { border: 0; background: none; color: var(--accent); padding: 4px 6px; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.tag { display: inline-block; font-size: 0.78rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.tag.cc, .chip.cc { background: var(--cc-bg); color: var(--cc); }
+.tag.pc, .chip.pc { background: var(--pc-bg); color: var(--pc); }
+.tag.boa, .chip.boa { background: var(--boa-bg); color: var(--boa); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* The month */
+.month-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.month-head h2 { margin: 0; }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.dow { font-size: 0.75rem; color: var(--dim); text-align: center; padding: 2px 0; }
+.day { min-height: 58px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 3px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.day.empty { border: 0; }
+.day.today { background: var(--today); }
+.day .num { font-size: 0.75rem; color: var(--dim); }
+.chip { font: inherit; font-size: 0.72rem; font-weight: 700; border: 0; border-radius: 4px; padding: 2px 2px; cursor: pointer; width: 100%; overflow: hidden; }
+@media (min-width: 640px) { .day { min-height: 76px; padding: 4px 6px; } .chip { font-size: 0.8rem; } }
+
+/* Lists of meetings */
+.mrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--text); }
+.mrow:first-of-type { border-top: 0; }
+.mtext { display: flex; flex-direction: column; min-width: 0; }
+.back { display: inline-block; margin: 0 0 10px; text-decoration: none; }
+
+/* An agenda item */
+.item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.item-top .num { font-weight: 800; }
+.item-top .case { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem; color: var(--dim); }
+.item-top .outcome { margin-left: auto; font-size: 0.82rem; font-weight: 700; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.subject { margin: 8px 0 4px; overflow-wrap: anywhere; }
+.facts { overflow-wrap: anywhere; }
+.src { font-size: 0.9rem; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.reacts { display: flex; gap: 4px; flex-wrap: wrap; }
+.react.on { border-color: var(--accent); background: var(--cc-bg); }
+
+/* Comments */
+.thread { margin-top: 6px; }
+.comment-wrap { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.comment { margin: 0 0 6px; }
+.comment.reply { margin-left: 18px; padding-left: 10px; border-left: 3px solid var(--line); }
+.comment.hidden-c { opacity: 0.7; }
+.c-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.c-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.composer { margin-top: 10px; }
+.composer textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
+.replying { font-size: 0.9rem; color: var(--dim); margin-bottom: 4px; }
+
+/* Signing in */
+.scrim { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
+.scrim[hidden] { display: none; }
+.sheet { background: var(--card); border-radius: 14px; padding: 18px; width: min(420px, 100%); }
+.sheet label { display: block; margin-top: 10px; font-weight: 600; }
+.sheet input { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.foot { max-width: 820px; margin: 0 auto; padding: 0 16px 28px; color: var(--dim); font-size: 0.85rem; }
