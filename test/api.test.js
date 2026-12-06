@@ -205,6 +205,30 @@ const pd = api('place', { token: A, item: '2026-12-17|Board of Adjustment|3' }).
 check('a spot found outside the city isn\'t suggested', pd.suggestion === null, pd);
 check('an event has no pin: its place is in its words', /its own words/.test(api('place', { token: A, item: 'ev|' + ev.id }).error), null);
 check('the Places tab: one row an item', book.sheets.Places.data.length === 4, book.sheets.Places.data.length);
+// The explorer's agenda items (|S9-P22): approved pins only, with what lists and opens them.
+check('pins: none while item 7\'s pin is for admins only', api('pins').data.pins.length === 0, api('pins').data);
+api('savePlace', { token: A, item: pk, lat: 32.3611, lng: -86.2540, approve: true });
+api('savePlace', { token: A, item: '2026-12-01|City Council|3', lat: 32.37, lng: -86.30 });
+const pins = api('pins').data.pins;
+check('pins: item 7 once approved, and not item 3, which is saved for admins only', pins.length === 1 && pins[0].key === pk && pins[0].lat === 32.3611 && pins[0].lng === -86.254 &&
+  pins[0].date === '2026-12-01' && pins[0].body === 'City Council' && pins[0].item === '7' && pins[0].caseId === 'RZ-2026-015' && /concrete crushing/.test(pins[0].subject), pins);
+check('…only what lists and opens it: none of the tracker\'s own words, and no one\'s account', Object.keys(pins[0]).sort().join() === 'address,body,caseId,date,item,key,lat,lng,subject' &&
+  !JSON.stringify(pins).includes('PRIVATE') && !JSON.stringify(pins).includes('Oppose'), Object.keys(pins[0]));
+// The preview (|S9-P22): the same answers by google.script.run, and its page on the dev link.
+check('apiRun answers as doPost does, as JSON text', g.apiRun(JSON.stringify({ action: 'pins' })) === JSON.stringify(api('pins')), g.apiRun(JSON.stringify({ action: 'pins' })));
+check('apiRun: a request it can\'t read, or doesn\'t know, says so', JSON.parse(g.apiRun('{nope')).error === 'That request wasn\'t readable.' && JSON.parse(g.apiRun('{"action":"dropTables"}')).error === 'Unknown request.', null);
+const gone = JSON.parse(g.apiRun(JSON.stringify({ action: 'savePlace', token: 'nope', item: pk, lat: 1, lng: 1 })));
+check('apiRun: an error keeps its code, as doPost\'s does ("' + gone.code + '")', gone.ok === false && gone.code === 'signed-out' && gone.code === api('savePlace', { token: 'nope', item: pk, lat: 1, lng: 1 }).code, gone);
+const fs = require('fs'), path = require('path'), PV = path.join(__dirname, '..', 'backend', 'Preview.html');
+const had = fs.existsSync(PV) ? fs.readFileSync(PV) : null;
+if (had) fs.renameSync(PV, PV + '.away');
+check('?p=preview with no Preview.html: "There\'s no preview here."', JSON.parse(g.doGet({ parameter: { p: 'preview' } }).s).error === 'There\'s no preview here.', null);
+fs.writeFileSync(PV, '<p>the preview</p>');
+const pg = g.doGet({ parameter: { p: 'preview' } });
+check('?p=preview: the page, titled, with the phone\'s viewport', pg.html === '<p>the preview</p>' && pg.title === 'MCEW · Preview' && pg.meta.viewport === 'width=device-width, initial-scale=1', pg);
+fs.unlinkSync(PV);
+if (had) fs.renameSync(PV + '.away', PV);
+check('without ?p=preview, doGet answers as before', JSON.parse(g.doGet({ parameter: {} }).s).data.name === 'MCEW Public' && JSON.parse(g.doGet().s).data.name === 'MCEW Public', null);
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);

@@ -1,5 +1,7 @@
 // The public page in a browser, at phone width, against the backend in the stand-in (test/gas.js):
-// the calendar, a meeting, signing in, a comment and a reply, a reaction, and nothing running off the side.
+// the calendar, a meeting, signing in, a comment and a reply, a reaction, and nothing running off the side;
+// the watersheds (|S9-P22) on an item's map and in the explorer; and the preview, as the dev link serves it.
+// Leaflet's cdnjs copy, in the preview, is stood in by the site's own (vendor/leaflet-1.9.4).
 // Run: node test/page.test.js   (SHOT=1 saves screenshots in test/shots/)
 const fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
@@ -15,7 +17,8 @@ g.__places['40 East Fleming Road'] = { lat: 32.3601, lng: -86.2502 };   // the g
 // Map tiles and OpenStreetMap's search, stood in: a blank tile, and one place found.
 const TILE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const FOUND = [{ display_name: '40 East Fleming Road, Montgomery, Alabama', lat: '32.3605', lon: '-86.2510' }];
-const searched = [];
+const FAR = [{ display_name: 'Somewhere far, Alabama', lat: '33.0000', lon: '-85.0000' }];
+const searched = [], posted = [], fetchedSheds = [], cdnjs = [];
 const H = ['Meeting Body', 'Meeting Date', 'Item #', 'Case / Docket ID', 'Property Address / Location', 'Subject / Request Summary', 'Talking Points / Hearing Strategy', 'Outcome', 'Vote'];
 g.__tracker('TRK', [H,
   ['City Council', '2026-12-01', 7, 'RZ-2026-015', '40 East Fleming Road', 'Rezone from FH to M-3 for concrete crushing.', 'PRIVATE NOTE', 'Deferred', '6-3'],
@@ -25,26 +28,43 @@ g.__tracker('TRK', [H,
   ['Board of Adjustment', '2026-12-17', 4, 'BD-2026-071', '1401 North Decatur Street', 'A special exception for a Class E use.', '', '', '']]);
 g.setup();
 
-async function open(b, connected) {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, timezoneId: 'America/Chicago' });
+async function open(b, connected, opt = {}) {
+  const ctx = await b.newContext(Object.assign({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, timezoneId: 'America/Chicago' },
+    opt.geo ? { geolocation: opt.geo, permissions: ['geolocation'] } : {}));
+  if (opt.preview) {
+    // google.script.run, as Apps Script gives it to a page it serves, answered by the stand-in's apiRun.
+    await ctx.exposeFunction('__apiRun', json => g.apiRun(json));
+    await ctx.addInitScript(() => {
+      const runner = (ok, no) => ({ withSuccessHandler: f => runner(f, no), withFailureHandler: f => runner(ok, f),
+        apiRun: json => { window.__apiRun(json).then(s => ok && ok(s), e => no && no(e)); } });
+      window.google = { script: { run: runner(null, null) } };
+    });
+  }
   const pg = await ctx.newPage(), errs = [];
   pg.on('pageerror', e => errs.push(String(e)));
   await pg.clock.install({ time: new Date(NOW) });
   await pg.route(SITE + '**', rt => {
     const u = new URL(rt.request().url());
     if (u.pathname === '/config.js') return rt.fulfill({ contentType: 'text/javascript', body: 'window.MCEW_API = ' + JSON.stringify(connected ? API : '') + ';' });
-    const f = path.join(ROOT, u.pathname === '/' ? 'index.html' : u.pathname);
+    if (u.pathname === '/watersheds.json') fetchedSheds.push(u.href);
+    const f = path.join(ROOT, u.pathname === '/' ? 'index.html' : u.pathname === '/preview' ? 'backend/Preview.html' : u.pathname);
     if (!f.startsWith(ROOT) || !fs.existsSync(f)) return rt.fulfill({ status: 404, body: '' });
-    rt.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(f) });
+    rt.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : f.endsWith('.json') ? 'application/json' : 'text/html', body: fs.readFileSync(f) });
+  });
+  await pg.route('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/**', rt => {
+    cdnjs.push(rt.request().url());
+    const f = path.join(ROOT, 'vendor/leaflet-1.9.4', new URL(rt.request().url()).pathname.split('/1.9.4/')[1]);
+    rt.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'image/png', body: fs.readFileSync(f) });
   });
   await pg.route('https://tile.openstreetmap.org/**', rt => rt.fulfill({ contentType: 'image/png', body: TILE }));
-  await pg.route('https://nominatim.openstreetmap.org/**', rt => { searched.push(rt.request().url()); rt.fulfill({ contentType: 'application/json', body: JSON.stringify(FOUND), headers: { 'access-control-allow-origin': '*' } }); });
+  await pg.route('https://nominatim.openstreetmap.org/**', rt => { searched.push(rt.request().url()); rt.fulfill({ contentType: 'application/json', body: JSON.stringify(/q=Faraway/.test(rt.request().url()) ? FAR : FOUND), headers: { 'access-control-allow-origin': '*' } }); });
   await pg.route(API, async rt => {
+    posted.push(rt.request().postData());
     const out = g.doPost({ postData: { contents: rt.request().postData() } });
     if (slow) await new Promise(r => setTimeout(r, slow));
     rt.fulfill({ contentType: 'application/json', body: out.s, headers: { 'access-control-allow-origin': '*' } });
   });
-  await pg.goto(SITE);
+  await pg.goto(SITE + (opt.preview ? 'preview' : ''));
   return { pg, ctx, errs };
 }
 const overflow = pg => pg.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -72,6 +92,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('coming up: the Planning Commission on the 10th, then the Board of Adjustment on the 17th; recently: the Council on the 1st', /^PC Planning Commission Thu, Dec 10 · 1 item/.test(coming[0]) &&
       /^BOA Board of Adjustment Thu, Dec 17 · 2 items/.test(coming[1]) && /^CC City Council Tue, Dec 1 · 2 items/.test(coming[2]), coming);
     check('on a phone, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    const foot = await pg.$eval('#view', v => { const l = v.lastElementChild, a = l.querySelector('a'); return l.className + '|' + a.textContent + '|' + a.getAttribute('href'); });
+    check('at the foot of the calendar, on its own: "Explore Montgomery Area Watersheds" (|S9-U21)', foot === 'explore|Explore Montgomery Area Watersheds|#/watersheds', foot);
     await shot(pg, '1-calendar');
     await pg.click('.month-head button >> nth=1');
     check('› goes to January 2027', (await pg.textContent('.month-head h2')) === 'January 2027', null);
@@ -262,6 +284,21 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#mp-results .btn');
     await pg.waitForSelector('.leaflet-marker-icon');
     check('picking a result puts the pin there', /Moved/.test(await pg.textContent('#mp-say')), await pg.textContent('#mp-say'));
+    // The Watersheds switch (|S9-P22).
+    check('the Watersheds switch: off to start, with no outlines and no line under the map', (await pg.getAttribute('#mp-sheds', 'aria-pressed')) === 'false' && await pg.isHidden('#mp-shed') &&
+      !(await pg.$('.leaflet-mcewSheds-pane path')), null);
+    await pg.click('#mp-sheds');
+    await pg.waitForSelector('#mp-shed:not([hidden])');
+    check('…on: the 37 outlines, and the line says which watershed the pin is in, and what that flows into', (await pg.$$('.leaflet-mcewSheds-pane path')).length === 37 &&
+      (await pg.textContent('#mp-shed')) === 'In the Galbraith Mill Creek-Coosa River watershed, which flows into Jackson Lake-Alabama River. Explore this watershed', await pg.textContent('#mp-shed'));
+    const pinAt = () => pg.$eval('#mp-map .leaflet-marker-icon', e => e.style.transform);
+    const before = await pinAt(), mb = await pg.$eval('#mp-map', e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+    await pg.mouse.click(mb.x + mb.w / 2 + 60, mb.y + mb.h / 2 + 40);
+    await pg.waitForFunction(b => document.querySelector('#mp-map .leaflet-marker-icon').style.transform !== b, before);
+    check('…with it on, a tap on the map still moves an admin\'s pin', /Moved/.test(await pg.textContent('#mp-say')) && /^In the /.test(await pg.textContent('#mp-shed')), await pg.textContent('#mp-say'));
+    await pg.click('#mp-go');
+    await pg.waitForSelector('#mp-results .btn');
+    await pg.click('#mp-results .btn');
     check('on a phone, with the map open, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await shot(pg, '7-map');
     await pg.click('#mp-save');
@@ -277,6 +314,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await ctx.close();
 
     // Someone signed out: ⋯ only where a pin is approved; the pin, and directions.
+    const shedsBefore = fetchedSheds.length;
     ({ pg, ctx, errs } = await open(b, true));
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .more');
@@ -288,7 +326,109 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       (await pg.getAttribute('#mp-google', 'href')) === 'https://www.google.com/maps/dir/?api=1&destination=32.3605,-86.251' && await pg.isHidden('#mp-save') && await pg.isHidden('#mp-approve') &&
       await pg.isHidden('#mp-find') && !(await pg.$('.leaflet-tooltip')), await pg.getAttribute('#mp-apple', 'href'));
     await shot(pg, '8-map-public');
+    await pg.click('#mp-sheds');
+    await pg.waitForSelector('#mp-shed:not([hidden])');
+    await pg.waitForSelector('.shed-name');
+    check('signed out, Watersheds on: the line names the pin\'s watershed, and the name is on the map', /^In the Galbraith Mill Creek-Coosa River watershed/.test(await pg.textContent('#mp-shed')) &&
+      (await pg.$$eval('.shed-name', es => es.map(e => e.textContent))).includes('Galbraith Mill Creek-Coosa River'), await pg.$$eval('.shed-name', es => es.map(e => e.textContent)));
+    check('…kept on this phone for the next map', (await pg.evaluate(() => localStorage.getItem('mcew-sheds-on'))) === '1', null);
+    check('on a phone, with the watersheds on, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '9-map-sheds');
+    await pg.click('#mp-shed a');
+    await pg.waitForSelector('.shed-info h2');
+    check('Explore this watershed: the map closes, and the explorer opens at the pin\'s watershed', (await pg.evaluate(() => location.hash)) === '#/watersheds/031502010104' &&
+      (await pg.textContent('.shed-info h2')) === 'Galbraith Mill Creek-Coosa River' && await pg.isHidden('#mapsheet'), await pg.evaluate(() => location.hash));
+    const flows = await pg.$$eval('.shed-info p', ps => ps.map(p => p.textContent));
+    check('…its size and code, its larger watersheds, what it flows into, and on to the Gulf', flows[0] === '29,394 acres · HUC-12 031502010104' &&
+      flows[1] === 'Larger watersheds: Mortar Creek-Alabama River, then Upper Alabama.' && flows[2] === 'Flows into: Jackson Lake-Alabama River.' &&
+      flows[3] === 'Then on to: Middle Alabama → Lower Alabama → Mobile-Tensaw → Mobile Bay → the Gulf.', flows);
+    await pg.waitForSelector('.shed-info .mrow');
+    const here = await pg.$$eval('.shed-info .mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim() + ' ' + r.getAttribute('href')));
+    check('…and the agenda item with an approved pin in it: item 7, linked to it (|Q1053 (b))', here.length === 1 && /^CC Item 7 · RZ-2026-015 Tue, Dec 1 · City Council Rezone from FH to M-3/.test(here[0]) &&
+      here[0].endsWith('#/m/2026-12-01/city-council/7'), here);
+    check('on a phone, the explorer doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '10-explorer');
+    await pg.click('.shed-info .flow a');
+    await pg.waitForFunction(() => document.querySelector('.shed-info h2').textContent === 'Jackson Lake-Alabama River');
+    check('Flows into, tapped: that watershed, which has no pinned item yet, and the address follows', (await pg.evaluate(() => location.hash)) === '#/watersheds/031502010105' &&
+      /None yet: no agenda item in this watershed has a public pin\./.test(await pg.textContent('.shed-info')), await pg.textContent('.shed-info'));
+    const n = searched.length;
+    await pg.fill('.find input', '36104');
+    await pg.click('.find .btn');
+    await pg.waitForSelector('.results .btn');
+    check('a zip code is searched as one, around the watersheds', /postalcode=36104/.test(searched[n]) && !/[?&]q=/.test(searched[n]) && /viewbox=-86\.59,32\.55,-85\.85,31\.83/.test(searched[n]) && /bounded=1/.test(searched[n]), searched[n]);
+    await pg.click('.results .btn');
+    await pg.waitForFunction(() => document.querySelector('.shed-info h2').textContent === 'Galbraith Mill Creek-Coosa River');
+    check('…a result: marked on the map, and its watershed picked', !!(await pg.$('#ex-map .leaflet-marker-icon[title="Found"]')), null);
+    await pg.click('.leaflet-mcewDots-pane path');
+    await pg.waitForSelector('.leaflet-popup-content .mrow');
+    check('the dot of a pinned item, tapped: which item it is', /Item 7 · RZ-2026-015/.test(await pg.textContent('.leaflet-popup-content')), await pg.textContent('.leaflet-popup-content'));
+    await shot(pg, '11-explorer-found');
+    await pg.click('.leaflet-popup-content .mrow');
+    await pg.waitForSelector('.item.flash');
+    check('…its link: the meeting, at item 7, lit up, with its comments still closed', (await pg.getAttribute('.item.flash', 'id')) === it7.slice(1) && !(await pg.$(it7 + ' .composer')), await pg.getAttribute('.item.flash', 'id'));
+    await pg.goto(SITE + '#/watersheds');
+    await pg.waitForSelector('.leaflet-mcewSheds-pane path');
+    await pg.fill('.find input', 'Faraway');
+    await pg.click('.find .btn');
+    await pg.waitForSelector('.results .btn');
+    check('an address is searched as words', /q=Faraway/.test(searched[searched.length - 1]), searched[searched.length - 1]);
+    await pg.click('.results .btn');
+    await pg.waitForFunction(() => /outside the 37/.test((document.querySelector('.shed-info') || {}).textContent || ''));
+    check('…a place outside them all says so', (await pg.textContent('.shed-info')) === 'That place is outside the 37 watersheds on this map.', await pg.textContent('.shed-info'));
+    await pg.goto(SITE + '#/watersheds/999999999999');
+    await pg.waitForSelector('#toast.show');
+    check('a watershed that isn\'t on the map says so', (await pg.textContent('#toast')) === 'That watershed isn\'t on this map.', await pg.textContent('#toast'));
+    await pg.goto(SITE + '#/');
+    await pg.waitForSelector('.grid .chip');
+    await pg.click('.explore a');
+    await pg.waitForSelector('.leaflet-mcewSheds-pane path');
+    await pg.waitForSelector('.leaflet-mcewDots-pane path');
+    const start = [await pg.evaluate(() => location.hash), (await pg.$$('#ex-map .leaflet-mcewSheds-pane path')).length, await pg.isHidden('.shed-info'), (await pg.$$('.leaflet-mcewDots-pane path')).length];
+    check('the chip on the calendar opens the explorer: the 37 watersheds and the one pinned item, nothing picked yet', start.join() === '#/watersheds,37,true,1', start);
+    await shot(pg, '12-explorer-start');
+    await pg.click('.back');
+    await pg.waitForSelector('.grid .chip');
+    check('← The calendar goes back', (await pg.evaluate(() => location.hash)) === '#/', null);
+    check('the watersheds came from the site\'s own file, once a visit', fetchedSheds.length - shedsBefore === 1 && /watersheds\.json\?v=1$/.test(fetchedSheds[shedsBefore]), fetchedSheds);
     check('signed out: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
+    // Use my location (|Q1052 (a)): asked only on the press, and it stays on the phone.
+    ({ pg, ctx, errs } = await open(b, true, { geo: { latitude: 32.3777, longitude: -86.3006 } }));
+    await pg.goto(SITE + '#/watersheds');
+    await pg.waitForSelector('.leaflet-mcewSheds-pane path');
+    const asked = await pg.evaluate(() => navigator.permissions.query({ name: 'geolocation' }).then(p => p.state));
+    const nPosted = posted.length, nSearched = searched.length;
+    await pg.click('text=Use my location');
+    await pg.waitForSelector('.shed-info h2');
+    check('Use my location, at the Capitol: Jackson Lake-Alabama River, marked "You are here"', (await pg.textContent('.shed-info h2')) === 'Jackson Lake-Alabama River' &&
+      !!(await pg.$('#ex-map .leaflet-marker-icon[title="You are here"]')), [asked, await pg.textContent('.shed-info')]);
+    check('…and the location went nowhere: no request carried it', posted.slice(nPosted).every(x => !/32\.37|86\.30/.test(x)) && searched.length === nSearched, posted.slice(nPosted));
+    check('my location: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
+    // The preview (|S9-P22), as the dev link serves it: one file, asking the backend by google.script.run.
+    require('child_process').execFileSync('node', [path.join(ROOT, 'tools', 'preview.js')]);
+    const before0 = posted.length, sheds0 = fetchedSheds.length;
+    ({ pg, ctx, errs } = await open(b, false, { preview: true }));
+    await pg.waitForSelector('.grid .chip');
+    check('the preview: its notice at the top, and the calendar, from the backend by google.script.run', /^Preview, on the dev link: only you can open it\./.test(await pg.textContent('.preview-bar')) &&
+      (await pg.$$('.grid .chip')).length >= 3 && posted.length === before0, posted.length - before0);
+    check('on a phone, the preview doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '13-preview');
+    await pg.click('.explore a');
+    await pg.waitForSelector('.leaflet-mcewSheds-pane path');
+    await pg.waitForSelector('.leaflet-mcewDots-pane path');
+    check('…its explorer: Leaflet from cdnjs, the watersheds from inside the page, and the pinned item', (await pg.$$('#ex-map .leaflet-mcewSheds-pane path')).length === 37 && fetchedSheds.length === sheds0 &&
+      cdnjs.some(u => u.endsWith('/leaflet.js')) && cdnjs.some(u => u.endsWith('/leaflet.css')), [fetchedSheds.length - sheds0, cdnjs]);
+    await pg.click('#who .btn');
+    await pg.fill('#si-email', 'owner@example.org'); await pg.click('#si-go');
+    await pg.waitForSelector('#si-code-row:not([hidden])');
+    await pg.fill('#si-code', g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1]); await pg.click('#si-go');
+    await pg.waitForSelector('#signin', { state: 'hidden' });
+    check('…signing in works there too: you, as an admin', /MCEW Admin · admin/.test(await pg.textContent('#who')) && posted.length === before0, await pg.textContent('#who'));
+    check('the preview: no page errors', errs.length === 0, errs);
     await ctx.close();
   } catch (e) { fail++; console.log('FAIL crashed: ' + String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); }
   await b.close();

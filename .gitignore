@@ -3,3 +3,4 @@ backend/Local.js
 backend/.clasp.json
 node_modules/
 test/shots/
+backend/Preview.html

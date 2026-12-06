@@ -61,6 +61,15 @@ function load({ now = Date.now(), local = {} } = {}) {
       mail.push({ who, raw: mime, from: word(h('From')), to: h('To'), subject: word(h('Subject')), body: Buffer.from(rest.join('').replace(/\s+/g, ''), 'base64').toString('utf8') });
     } } } },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ s, setMimeType() { return this; } }) },
+    // HtmlService, for the preview (|S9-P22): a file of the backend's folder, or an error as Apps Script gives.
+    HtmlService: { createHtmlOutputFromFile: n => {
+      const f = path.join(__dirname, '..', 'backend', n + '.html');
+      if (!fs.existsSync(f)) throw new Error('No HTML file named ' + n + ' was found.');
+      const page = { html: fs.readFileSync(f, 'utf8'), title: '', meta: {} };
+      page.setTitle = t => { page.title = t; return page; };
+      page.addMetaTag = (k, v) => { page.meta[k] = v; return page; };
+      return page;
+    } },
     // Apps Script's geocoder: answers from the test's own table (ctx.__places), or ZERO_RESULTS.
     Maps: { newGeocoder: () => { const gc = { bounds: null, setBounds: (...b) => { gc.bounds = b; return gc; },
       geocode: a => { ctx.__geocoded.push(a); const hit = Object.keys(ctx.__places).find(k => a.startsWith(k));

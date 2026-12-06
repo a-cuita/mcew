@@ -5,7 +5,8 @@
  * sign in, their comments and reactions, and reports. Private settings (the
  * tracker Sheet's id, the admins' emails) are in Local.js, which stays out of GitHub.
  *
- * The page calls doPost with {action, ...}; every answer is {ok, data} or {ok:false, error}.
+ * The page calls doPost with {action, ...}; every answer is {ok, data} or {ok:false, error}. The preview
+ * (|S9-P22), served from the dev link, sends the same requests by google.script.run.
  */
 
 var BODIES = ['City Council', 'Planning Commission', 'Board of Adjustment'];
@@ -39,18 +40,38 @@ function local_() { return typeof LOCAL !== 'undefined' ? LOCAL : {}; }
 
 /* ── The web app ── */
 
-function doGet() {
+function doGet(e) {
+  if (e && e.parameter && e.parameter.p === 'preview') return preview_();
   return out_({ ok: true, data: { name: 'MCEW Public', site: local_().SITE_URL || '' } });
 }
 function doPost(e) {
+  var json = e && e.postData ? e.postData.contents : '{}';
+  return out_(handle_(json));
+}
+// One request, as JSON text, to its answer: {ok, data}, or {ok:false, error, code}. The site sends it by doPost;
+// the preview by google.script.run, through apiRun.
+function handle_(json) {
   var req;
-  try { req = JSON.parse(e && e.postData ? e.postData.contents : '{}'); } catch (err) { return out_({ ok: false, error: 'That request wasn\'t readable.' }); }
-  var fn = ACTIONS[String(req.action || '')];
-  if (!fn) return out_({ ok: false, error: 'Unknown request.' });
-  try { return out_({ ok: true, data: fn(req) }); }
-  catch (err) { return out_({ ok: false, error: String(err.message || err), code: err.code || '' }); }
+  try { req = JSON.parse(json); } catch (err) { return { ok: false, error: 'That request wasn\'t readable.' }; }
+  var fn = ACTIONS[String(req && req.action || '')];
+  if (!fn) return { ok: false, error: 'Unknown request.' };
+  try { return { ok: true, data: fn(req) }; }
+  catch (err) { return { ok: false, error: String(err.message || err), code: err.code || '' }; }
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/* ── The preview (|S9-P22): the whole page served from this script, to try new work first ── */
+
+// On the dev link (?p=preview) it opens only for those who can edit this script: you. Its file, Preview.html, is made from the
+// site's own files by tools/preview.js, is pushed to dev mode only, and never goes to GitHub.
+function preview_() {
+  var page;
+  try { page = HtmlService.createHtmlOutputFromFile('Preview'); }
+  catch (err) { return out_({ ok: false, error: 'There\'s no preview here.' }); }
+  return page.setTitle('MCEW · Preview').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+// The preview's way in: the same requests as doPost, sent by google.script.run, answered as JSON text.
+function apiRun(json) { return JSON.stringify(handle_(String(json || '{}'))); }
 
 var ACTIONS = {
   meetings: meetings_,
@@ -69,7 +90,8 @@ var ACTIONS = {
   saveEvent: saveEvent_,
   removeEvent: removeEvent_,
   place: place_,
-  savePlace: savePlace_
+  savePlace: savePlace_,
+  pins: pins_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -328,7 +350,6 @@ function signOut_(req) {
 
 /* ── The calendar and a meeting ── */
 
-// Every meeting of the three bodies: its day, its body, how many items and comments.
 // Every meeting of the three bodies: its day, its body, how many items and comments; and the calendar's
 // entries (|S9-P16): a City meeting's time and note, a meeting whose agenda isn't in yet, and other events.
 function meetings_() {
@@ -581,6 +602,20 @@ function suggest_(it, p) {
     else append_(TAB.places, Object.assign({ Item: it.key, Lat: '', Lng: '', State: '', By: '', At: '' }, vals));
     return placeRow_(it.key);
   });
+}
+// Every agenda item with an approved pin, newest first (|S9-P22): where it is, and enough to list it and open it.
+// Public, as approved pins are; the explorer finds which watershed each is in.
+function pins_() {
+  var byKey = {}, out = [];
+  docket_().forEach(function (it) { byKey[it.key] = it; });
+  rows_(TAB.places).forEach(function (p) {
+    var it = byKey[p.Item], lat = num_(p.Lat), lng = num_(p.Lng);
+    if (!it || p.State !== 'Approved' || lat === null || lng === null) return;
+    out.push({ key: it.key, date: it.date, body: it.body, item: it.item, caseId: it.caseId, subject: String(it.subject || '').slice(0, 300),
+      address: it.address, lat: lat, lng: lng });
+  });
+  out.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
+  return { pins: out };
 }
 // An admin places an item's pin: Save keeps it for admins only; Approve makes it public (|S9-P17).
 function savePlace_(req) {

@@ -64,11 +64,21 @@
   function look(x) { return x.body === 'Event' ? EV : BODIES[x.body]; }
 
   /* ── The backend ── */
-  function api(action, body) {
-    if (!window.MCEW_API) return Promise.reject(Object.assign(new Error('not-connected'), { code: 'not-connected' }));
-    var req = Object.assign({ action: action, token: state.token }, body || {});
+  // The preview (|S9-P22) is served by the backend itself, and asks it by google.script.run; the site, by a POST.
+  function preview() { return !!(window.MCEW_RUN && window.google && google.script && google.script.run); }
+  function send(req) {
+    if (preview()) return new Promise(function (ok, no) {
+      google.script.run.withSuccessHandler(function (s) { try { ok(JSON.parse(s)); } catch (e) { no(new Error('Something went wrong. Try again.')); } })
+        .withFailureHandler(function (e) { no(new Error((e && e.message) || 'Something went wrong. Try again.')); })
+        .apiRun(JSON.stringify(req));
+    });
     return fetch(window.MCEW_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(req) })
-      .then(function (r) { return r.json(); })
+      .then(function (r) { return r.json(); });
+  }
+  function api(action, body) {
+    if (!window.MCEW_API && !preview()) return Promise.reject(Object.assign(new Error('not-connected'), { code: 'not-connected' }));
+    var req = Object.assign({ action: action, token: state.token }, body || {});
+    return send(req)
       .then(function (j) {
         if (j.ok) return j.data;
         if (j.code === 'signed-out') signedOut();
@@ -183,6 +193,10 @@
     v.appendChild(intro);
     var cal = el('section', 'card'), list = el('section', 'card');
     v.appendChild(cal); v.appendChild(list);
+    // At the foot of the page, on its own (|S9-U21): the watershed explorer.
+    var foot = el('div', 'explore'), go = el('a', 'chip-link', 'Explore Montgomery Area Watersheds');
+    go.href = '#/watersheds';
+    foot.appendChild(go); v.appendChild(foot);
     cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
     var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
     got.then(function (ms) {
@@ -275,15 +289,16 @@
         }));
         head.appendChild(row);
       }
+      // A report email's link opens the item's comments at the comment; the explorer's link only shows the item.
       var want = focus && focus.item ? date + '|' + body + '|' + focus.item : '', found = null;
       d.items.forEach(function (it) {
-        if (it.key === want) { state.open[it.key] = true; state.focus = focus.comment || ''; }
+        if (it.key === want && focus.comment) { state.open[it.key] = true; state.focus = focus.comment; }
         var card = itemCard(it);
         if (it.key === want) found = card;
         items.appendChild(card);
       });
       if (want && !found) toast('That item isn\'t on this agenda now.', true);
-      if (found) found.scrollIntoView({ block: 'start' });
+      if (found) { found.scrollIntoView({ block: 'start' }); if (!focus.comment) found.classList.add('flash'); }
     }, function (err) { failed(items, err); });
   }
   function itemCard(it) {
@@ -357,11 +372,13 @@
   var CITY = [32.3668, -86.3000], VIEWBOX = '-86.55,32.55,-86.05,32.20';
   var mp = { map: null, layer: null, pin: null, it: null };
   var leaflet = null;
+  // Leaflet from the site's own copy; the preview, which has no files beside it, names cdnjs's (window.MCEW_LEAFLET).
   function loadLeaflet() {
     if (leaflet) return leaflet;
+    var from = window.MCEW_LEAFLET || 'vendor/leaflet-1.9.4/';
     leaflet = new Promise(function (ok, no) {
-      var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/leaflet-1.9.4/leaflet.css'; document.head.appendChild(css);
-      var js = document.createElement('script'); js.src = 'vendor/leaflet-1.9.4/leaflet.js';
+      var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = from + 'leaflet.css'; document.head.appendChild(css);
+      var js = document.createElement('script'); js.src = from + 'leaflet.js';
       js.onload = function () { ok(window.L); }; js.onerror = function () { leaflet = null; no(new Error('The map didn\'t load. Try again.')); };
       document.head.appendChild(js);
     });
@@ -373,7 +390,7 @@
     $('mp-head').textContent = (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '');
     $('mp-words').textContent = [it.subject, it.address].filter(Boolean).join('\n');
     $('mp-admin').hidden = !admin; $('mp-save').hidden = !admin; $('mp-approve').hidden = !admin; $('mp-suggest').hidden = true;
-    $('mp-dir').hidden = true; $('mp-results').textContent = ''; $('mp-q').value = '';
+    $('mp-dir').hidden = true; $('mp-results').textContent = ''; $('mp-q').value = ''; $('mp-shed').hidden = true;
     $('mp-say').textContent = 'Loading the map…';
     $('mapsheet').hidden = false;
     Promise.all([api('place', { item: it.key }), loadLeaflet()]).then(function (got) {
@@ -396,15 +413,47 @@
       var at = d.pin || d.suggestion;
       mp.map.setView(at ? [at.lat, at.lng] : CITY, at ? 16 : 12);
       mapSay(d.state);
+      shedsSwitch(shedsOn);
     }, function (err) { $('mp-say').textContent = err.message; });
   }
+  // The Watersheds switch (|S9-P22): outlines and names on the item's map, off to start and kept as you leave
+  // it on this phone; while it's on, the line under the map says which watershed the pin is in.
+  var shedsOn = store('get', 'mcew-sheds-on') === '1';
+  function shedsSwitch(on) {
+    shedsOn = on;
+    store('set', 'mcew-sheds-on', on ? '1' : '0');
+    $('mp-sheds').classList.toggle('on', on); $('mp-sheds').setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (!mp.map) return;
+    if (!on) { if (mp.map._mcewSheds) mp.map._mcewSheds.off(); shedLine(); return; }
+    var map = mp.map;
+    window.MCEWSheds.load().then(function () {
+      if (!shedsOn || mp.map !== map) return;
+      window.MCEWSheds.layer(map).on();
+      shedLine();
+    }, function (err) { toast(err.message, true); shedsSwitch(false); });
+  }
+  function shedLine() {
+    var box = $('mp-shed'), at = shedsOn && mp.pin && window.MCEWSheds ? mp.pin.getLatLng() : null;
+    box.textContent = '';
+    var f = at ? window.MCEWSheds.at(at.lat, at.lng) : null;
+    box.hidden = !at;
+    if (!at) return;
+    if (!f) { box.textContent = 'The pin is outside the 37 watersheds on this map.'; return; }
+    var a = window.MCEWSheds.about(f), go = el('a', null, 'Explore this watershed');
+    box.appendChild(document.createTextNode('In the ' + f.properties.name + ' watershed, which flows into ' + a.into.name + '. '));
+    go.href = '#/watersheds/' + f.properties.huc12;
+    go.addEventListener('click', closeMap);
+    box.appendChild(go);
+  }
+  $('mp-sheds').addEventListener('click', function () { shedsSwitch(!shedsOn); });
   function placePin(lat, lng, quiet) {
     var admin = !!(state.me && state.me.admin), L = window.L;
     if (mp.pin) mp.pin.setLatLng([lat, lng]);
     else {
       mp.pin = L.marker([lat, lng], { draggable: admin, title: 'The pin' }).addTo(mp.layer);
-      mp.pin.on('dragend', function () { mapSay('moved'); });
+      mp.pin.on('dragend', function () { mapSay('moved'); shedLine(); });
     }
+    shedLine();
     if (!quiet) { mp.map.panTo([lat, lng]); mapSay('moved'); }
     if (!admin) {
       $('mp-apple').href = 'https://maps.apple.com/?daddr=' + lat + ',' + lng;
@@ -452,6 +501,177 @@
       });
     }, function () {});
   });
+
+  /* ── Explore Montgomery Area Watersheds (|S9-P22): #/watersheds, and #/watersheds/<HUC-12> for one of them ── */
+  // Where OpenStreetMap's search looks: around the 37 watersheds.
+  var SHEDBOX = '-86.59,32.55,-85.85,31.83';
+  var ex = { map: null, mark: null, pins: null, pinLayer: null, info: null };
+  function drawSheds(code) {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var head = el('section', 'card');
+    head.appendChild(el('h1', null, 'Montgomery Area Watersheds'));
+    head.appendChild(el('p', 'muted', 'A watershed is the land that drains to one creek or river. Find a place to see which watershed it\'s in, and where its water goes, or tap the map.'));
+    var find = el('form', 'find'), q = el('input'), go = button('Search', '', function () {});
+    find.noValidate = true; go.type = 'submit';
+    q.placeholder = 'An address or a zip code'; q.setAttribute('aria-label', 'An address or a zip code'); q.maxLength = 120;
+    find.appendChild(q); find.appendChild(go);
+    head.appendChild(find);
+    var results = el('ul', 'results');
+    head.appendChild(results);
+    var row = el('div', 'row'), here = button('Use my location', 'small', function () { locate(here); });
+    row.appendChild(here);
+    head.appendChild(row);
+    head.appendChild(el('p', 'muted hint', 'Your location stays on your phone: it\'s used only to find your watershed on this map.'));
+    v.appendChild(head);
+    var mc = el('section', 'card'), box = el('div', 'map');
+    box.id = 'ex-map';
+    var say = el('p', 'muted', 'Loading the map…');
+    mc.appendChild(box); mc.appendChild(say);
+    v.appendChild(mc);
+    ex.info = el('section', 'card shed-info');
+    ex.info.hidden = true;
+    v.appendChild(ex.info);
+    ex.pins = null; ex.pinsErr = null;
+    find.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var text = q.value.trim();
+      results.textContent = '';
+      if (!text || !ex.map) return;
+      var by = /^\d{5}$/.test(text) ? '&postalcode=' + text : '&q=' + encodeURIComponent(text);
+      act(go, 'Searching…', function () {
+        return fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=us&bounded=1&viewbox=' + SHEDBOX + by)
+          .then(function (r) { if (!r.ok) throw new Error('The search didn\'t answer. Try again.'); return r.json(); });
+      }).then(function (list) {
+        if (!list.length) { results.appendChild(el('li', 'muted', 'Nothing found around Montgomery. Try other words, or tap the map.')); return; }
+        list.forEach(function (x) {
+          var li = el('li');
+          li.appendChild(button(x.display_name, 'small link', function () { results.textContent = ''; pickAt(Number(x.lat), Number(x.lon), 'Found'); }));
+          results.appendChild(li);
+        });
+      }, function () {});
+    });
+    Promise.all([loadLeaflet(), window.MCEWSheds.load()]).then(function (got) {
+      var L = got[0];
+      if (!box.isConnected) return;
+      if (ex.map) { try { ex.map.remove(); } catch (e) { /* its page is gone already */ } }
+      ex.map = L.map(box, { zoomControl: true });
+      ex.mark = null; ex.pinLayer = null;
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(ex.map);
+      ex.map.fitBounds(window.MCEWSheds.bounds());
+      window.MCEWSheds.layer(ex.map, { fill: true }).on();
+      ex.map.on('click', function (e) { pickAt(e.latlng.lat, e.latlng.lng, ''); });
+      say.textContent = 'The 37 watersheds around Montgomery, from the U.S. Geological Survey.';
+      var f = code && window.MCEWSheds.byCode(code);
+      if (f) pick(f, true);
+      else if (code) toast('That watershed isn\'t on this map.', true);
+      var map = ex.map, info = ex.info;
+      api('pins').then(function (d) {
+        if (ex.map !== map) return;
+        ex.pins = d.pins; drawPinDots();
+        if (!info.hidden) drawShedInfo(window.MCEWSheds.byCode(window.MCEWSheds.layer(map).picked()));
+      }, function (err) {
+        if (ex.map !== map) return;
+        ex.pins = []; ex.pinsErr = err;
+        if (!info.hidden) drawShedInfo(window.MCEWSheds.byCode(window.MCEWSheds.layer(map).picked()));
+      });
+    }, function (err) { say.className = 'err'; say.textContent = err.message || 'The map didn\'t load. Try again.'; });
+  }
+  // The agenda items with approved pins, as dots: a tap shows which, with a link to it.
+  function drawPinDots() {
+    if (!ex.map || !ex.pins) return;
+    var L = window.L;
+    if (ex.pinLayer) ex.pinLayer.remove();
+    // Above the watersheds' shading, so a tap reaches a dot.
+    if (!ex.map.getPane('mcewDots')) ex.map.createPane('mcewDots').style.zIndex = 420;
+    ex.pinLayer = L.layerGroup().addTo(ex.map);
+    ex.pins.forEach(function (p) {
+      var b = BODIES[p.body] || EV, d = L.circleMarker([p.lat, p.lng], { pane: 'mcewDots', radius: 7, color: '#fff', weight: 2, fillColor: dotColour(p.body), fillOpacity: 1 });
+      d.bindPopup(function () { return pinRow(p, b); });
+      d.addTo(ex.pinLayer);
+    });
+  }
+  function dotColour(body) { return body === 'City Council' ? '#1d4ed8' : body === 'Planning Commission' ? '#047857' : '#b45309'; }
+  function itemHref(p) { return '#/m/' + p.date + '/' + BODIES[p.body].slug + '/' + encodeURIComponent(p.key.split('|').slice(2).join('|')); }
+  function pinRow(p, b) {
+    var a = el('a', 'mrow');
+    a.href = itemHref(p);
+    a.appendChild(el('span', 'tag ' + b.cls, b.abbr));
+    var t = el('span', 'mtext');
+    t.appendChild(el('strong', null, (p.item ? 'Item ' + p.item : 'Item') + (p.caseId ? ' · ' + p.caseId : '')));
+    t.appendChild(el('span', 'muted', shortDay(p.date) + ' · ' + p.body));
+    if (p.subject) t.appendChild(el('span', 'pin-subject', p.subject.length > 140 ? p.subject.slice(0, 139) + '…' : p.subject));
+    a.appendChild(t);
+    return a;
+  }
+  // A place: a marker there, and its watershed picked; outside them all, it says so.
+  function pickAt(lat, lng, label) {
+    var L = window.L, f = window.MCEWSheds.at(lat, lng);
+    if (label) {
+      if (ex.mark) ex.mark.setLatLng([lat, lng]); else ex.mark = L.marker([lat, lng], { title: label, keyboard: false, interactive: false }).addTo(ex.map);   // a tap goes through it, to a dot or the map
+    }
+    if (!f) {
+      window.MCEWSheds.layer(ex.map).pick('');
+      ex.info.hidden = false; ex.info.textContent = '';
+      ex.info.appendChild(el('p', 'muted', 'That place is outside the 37 watersheds on this map.'));
+      if (label) ex.map.setView([lat, lng], 12);
+      return;
+    }
+    pick(f, !!label);
+  }
+  function pick(f, fit) {
+    var b = window.MCEWSheds.layer(ex.map).pick(f.properties.huc12);
+    if (fit && b) ex.map.fitBounds(b, { padding: [12, 12] });
+    try { history.replaceState(null, '', '#/watersheds/' + f.properties.huc12); } catch (e) { /* the address stays as it was */ }
+    drawShedInfo(f);
+    if (fit) setTimeout(function () { ex.info.scrollIntoView({ block: 'nearest' }); }, 0);
+  }
+  // What a picked watershed shows (|Q1053 (b)): its name and size, its larger watersheds, where its water goes,
+  // and the agenda items pinned in it.
+  function drawShedInfo(f) {
+    if (!f) return;
+    var p = f.properties, a = window.MCEWSheds.about(f), box = ex.info;
+    box.hidden = false; box.textContent = '';
+    box.appendChild(el('h2', null, p.name));
+    box.appendChild(el('p', 'muted', p.acres.toLocaleString('en-US') + ' acres · HUC-12 ' + p.huc12));
+    var larger = el('p', 'flow');
+    larger.appendChild(el('strong', null, 'Larger watersheds: '));
+    larger.appendChild(document.createTextNode(a.larger[0] + ', then ' + a.larger[1] + '.'));
+    box.appendChild(larger);
+    var into = el('p', 'flow');
+    into.appendChild(el('strong', null, 'Flows into: '));
+    if (a.into.ours) {
+      var to = el('a', null, a.into.name);
+      to.href = '#/watersheds/' + a.into.code;
+      to.addEventListener('click', function (e) { e.preventDefault(); pick(window.MCEWSheds.byCode(a.into.code), true); });
+      into.appendChild(to);
+    } else into.appendChild(document.createTextNode(a.into.name));
+    into.appendChild(document.createTextNode('.'));
+    box.appendChild(into);
+    var on = el('p', 'flow');
+    on.appendChild(el('strong', null, 'Then on to: '));
+    on.appendChild(document.createTextNode(a.on.join(' → ') + ' → the Gulf.'));
+    box.appendChild(on);
+    box.appendChild(el('h3', null, 'Agenda items here'));
+    if (!ex.pins) { box.appendChild(el('p', 'muted', 'Loading the agenda items…')); return; }
+    if (ex.pinsErr) { box.appendChild(el('p', 'err', ex.pinsErr.message || 'The agenda items didn\'t load.')); return; }
+    var here = ex.pins.filter(function (x) { var g = window.MCEWSheds.at(x.lat, x.lng); return g && g.properties.huc12 === p.huc12; });
+    if (!here.length) box.appendChild(el('p', 'muted', 'None yet: no agenda item in this watershed has a public pin.'));
+    here.forEach(function (x) { box.appendChild(pinRow(x, BODIES[x.body] || EV)); });
+  }
+  function locate(b) {
+    if (!navigator.geolocation) { toast('This browser can\'t share its location. Search an address instead.', true); return; }
+    if (!ex.map) return;
+    act(b, 'Finding you…', function () {
+      return new Promise(function (ok, no) {
+        navigator.geolocation.getCurrentPosition(function (pos) { ok(pos.coords); }, function (err) {
+          no(new Error(err && err.code === 1 ? 'Location isn\'t allowed for this page. Search an address instead.' : 'Your location wasn\'t found. Try again, or search an address.'));
+        }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      });
+    }).then(function (c) { pickAt(c.latitude, c.longitude, 'You are here'); }, function () {});
+  }
 
   /* ── Adding to the calendar, for an admin (|S9-P16) ── */
   var entry = { id: '' };
@@ -596,14 +816,17 @@
   }
 
   /* ── Routes: #/ is the calendar; #/m/YYYY-MM-DD/body is a meeting; #/m/YYYY-MM-DD/body/item/comment
-     opens that item's comments with the comment shown (a report email's link). ── */
+     opens that item's comments with the comment shown (a report email's link), and #/m/YYYY-MM-DD/body/item
+     shows the item (the explorer's link); #/watersheds is the explorer, #/watersheds/<HUC-12> one watershed. ── */
   function route() {
     var m = /^#\/m\/(\d{4}-\d{2}-\d{2})\/([a-z-]+)(?:\/([^/]+)(?:\/(C[A-Za-z0-9]+))?)?/.exec(location.hash);
     window.scrollTo(0, 0);
     var focus = null;
     if (m && m[3]) { try { focus = { item: decodeURIComponent(m[3]), comment: m[4] || '' }; } catch (e) { focus = null; } }
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
-    if (ev) drawEvent(ev[1], ev[2] || '');
+    var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
+    if (ws) drawSheds(ws[1] || '');
+    else if (ev) drawEvent(ev[1], ev[2] || '');
     else if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]), focus);
     else drawCalendar();
   }
