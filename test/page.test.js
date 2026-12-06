@@ -306,9 +306,11 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const placed = () => Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Places.data.find(r => r[0] === '2026-12-01|City Council|7');
     check('Save: kept for admins only, and ⋯ says so', (await pg.textContent('#toast')) === 'Saved: only admins see it.' && placed()[3] === 'Draft' && placed()[1] === 32.3605 &&
       (await pg.textContent(it7 + ' .menu .btn')) === 'Map (not public yet)', placed());
+    check('…no note on a pin not yet approved', !(await pg.isVisible('#mp-map .map-note')), null);
     await pg.click('#mp-approve');
     await pg.waitForFunction(() => /^Approved/.test(document.getElementById('toast').textContent));
     check('Approve: public', (await pg.textContent('#toast')) === 'Approved: everyone can see it now.' && placed()[3] === 'Approved' && /Public/.test(await pg.textContent('#mp-say')), placed());
+    check('…and now the note shows on its map', await pg.isVisible('#mp-map .map-note'), null);
     await pg.click('#mp-close');
     check('the admin\'s run: no page errors', errs.length === 0, errs);
     await ctx.close();
@@ -325,6 +327,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('…its map: the pin, Directions in Apple Maps and Google Maps, and no admin\'s buttons or suggestion', (await pg.getAttribute('#mp-apple', 'href')) === 'https://maps.apple.com/?daddr=32.3605,-86.251' &&
       (await pg.getAttribute('#mp-google', 'href')) === 'https://www.google.com/maps/dir/?api=1&destination=32.3605,-86.251' && await pg.isHidden('#mp-save') && await pg.isHidden('#mp-approve') &&
       await pg.isHidden('#mp-find') && !(await pg.$('.leaflet-tooltip')), await pg.getAttribute('#mp-apple', 'href'));
+    check('…and the note in its corner: the location may not be precise (|M1743)', (await pg.textContent('#mp-map .map-note')) === 'Location may not be precise: placed from the agenda\'s address or description.' &&
+      await pg.isVisible('#mp-map .map-note'), await pg.textContent('#mp-map .map-note'));
     await shot(pg, '8-map-public');
     await pg.click('#mp-sheds');
     await pg.waitForSelector('#mp-shed:not([hidden])');
@@ -339,9 +343,16 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Explore this watershed: the map closes, and the explorer opens at the pin\'s watershed', (await pg.evaluate(() => location.hash)) === '#/watersheds/031502010104' &&
       (await pg.textContent('.shed-info h2')) === 'Galbraith Mill Creek-Coosa River' && await pg.isHidden('#mapsheet'), await pg.evaluate(() => location.hash));
     const flows = await pg.$$eval('.shed-info p', ps => ps.map(p => p.textContent));
-    check('…its size and code, its larger watersheds, what it flows into, and on to the Gulf', flows[0] === '29,394 acres · HUC-12 031502010104' &&
-      flows[1] === 'Larger watersheds: Mortar Creek-Alabama River, then Upper Alabama.' && flows[2] === 'Flows into: Jackson Lake-Alabama River.' &&
-      flows[3] === 'Then on to: Middle Alabama → Lower Alabama → Mobile-Tensaw → Mobile Bay → the Gulf.', flows);
+    check('…where the rivers meet (|Q1057 (b)), its size and code, its larger watersheds, what it flows into, and on to the Gulf',
+      flows[0] === 'Where the Coosa and Tallapoosa rivers meet, and the Alabama River begins.' && flows[1] === '29,394 acres · HUC-12 031502010104' &&
+      flows[2] === 'Larger watersheds: Mortar Creek-Alabama River, then Upper Alabama.' && flows[3] === 'Flows into: Jackson Lake-Alabama River.' &&
+      flows[4] === 'Then on to: Middle Alabama → Lower Alabama → Mobile-Tensaw → Mobile Bay → the Gulf.', flows);
+    check('the line under the map names the watershed picked, and nothing scrolled to it (|C1329)', (await pg.textContent('#ex-map + p')) === 'Galbraith Mill Creek-Coosa River: its details are below the map.' &&
+      (await pg.evaluate(() => scrollY)) === 0, [await pg.textContent('#ex-map + p'), await pg.evaluate(() => scrollY)]);
+    await pg.waitForSelector('#ex-map .map-note:not([hidden])');
+    check('the note, on the watersheds page\'s map with its pinned items (|M1743)', (await pg.textContent('#ex-map .map-note')) === 'Pins may not be precise: each was placed from the agenda\'s address or description.', await pg.textContent('#ex-map .map-note'));
+    check('the two USGS spellings corrected (|Q1055 (b))', (await pg.evaluate(() => [MCEWSheds.byCode('031502010302').properties.name, MCEWSheds.about(MCEWSheds.byCode('031502010501')).larger[0]].join('|'))) ===
+      'Little Sandy Creek|Tallawassee Creek-Alabama River', null);
     await pg.waitForSelector('.shed-info .mrow');
     const here = await pg.$$eval('.shed-info .mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim() + ' ' + r.getAttribute('href')));
     check('…and the agenda item with an approved pin in it: item 7, linked to it (|Q1053 (b))', here.length === 1 && /^CC Item 7 · RZ-2026-015 Tue, Dec 1 · City Council Rezone from FH to M-3/.test(here[0]) &&
@@ -357,9 +368,14 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('.find .btn');
     await pg.waitForSelector('.results .btn');
     check('a zip code is searched as one, around the watersheds', /postalcode=36104/.test(searched[n]) && !/[?&]q=/.test(searched[n]) && /viewbox=-86\.59,32\.55,-85\.85,31\.83/.test(searched[n]) && /bounded=1/.test(searched[n]), searched[n]);
+    const mapTop = () => pg.$eval('#ex-map', e => Math.round(e.getBoundingClientRect().top));
+    await pg.evaluate(() => window.scrollTo(0, 120));
+    const topBefore = await mapTop();
     await pg.click('.results .btn');
     await pg.waitForFunction(() => document.querySelector('.shed-info h2').textContent === 'Galbraith Mill Creek-Coosa River');
+    const topAfter = await mapTop();
     check('…a result: marked on the map, and its watershed picked', !!(await pg.$('#ex-map .leaflet-marker-icon[title="Found"]')), null);
+    check('…and the map stays where it was on the screen as the results close above it (|C1329)', Math.abs(topAfter - topBefore) <= 1, [topBefore, topAfter]);
     await pg.click('.leaflet-mcewDots-pane path');
     await pg.waitForSelector('.leaflet-popup-content .mrow');
     check('the dot of a pinned item, tapped: which item it is', /Item 7 · RZ-2026-015/.test(await pg.textContent('.leaflet-popup-content')), await pg.textContent('.leaflet-popup-content'));

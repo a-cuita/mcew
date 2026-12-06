@@ -413,9 +413,24 @@
       var at = d.pin || d.suggestion;
       mp.map.setView(at ? [at.lat, at.lng] : CITY, at ? 16 : 12);
       mapSay(d.state);
+      pinNote(d.pin && d.state === 'Approved');
       shedsSwitch(shedsOn);
     }, function (err) { $('mp-say').textContent = err.message; });
   }
+  // The note (|M1743): small, amber, in the map's top right corner, on a map that shows an approved pin.
+  // It takes no taps, so a tap there still reaches the map.
+  function mapNote(map, text) {
+    if (!map._mcewNote) {
+      var L = window.L, c = L.control({ position: 'topright' });
+      c.onAdd = function () { var d = L.DomUtil.create('div', 'map-note'); d.setAttribute('role', 'note'); return d; };
+      c.addTo(map);
+      map._mcewNote = c;
+    }
+    var box = map._mcewNote.getContainer();
+    box.textContent = text || '';
+    box.hidden = !text;
+  }
+  function pinNote(on) { if (mp.map) mapNote(mp.map, on ? 'Location may not be precise: placed from the agenda\'s address or description.' : ''); }
   // The Watersheds switch (|S9-P22): outlines and names on the item's map, off to start and kept as you leave
   // it on this phone; while it's on, the line under the map says which watershed the pin is in.
   var shedsOn = store('get', 'mcew-sheds-on') === '1';
@@ -474,7 +489,7 @@
     var at = mp.pin.getLatLng(), it = mp.it;
     act(b, approve ? 'Approving…' : 'Saving…', function () { return api('savePlace', { item: it.key, lat: at.lat, lng: at.lng, approve: approve }); },
       approve ? 'Approved: everyone can see it now.' : 'Saved: only admins see it.').then(function (d) {
-      it.pin = d.state; mapSay(d.state);
+      it.pin = d.state; mapSay(d.state); pinNote(d.state === 'Approved');
       if (it.mapBtn) it.mapBtn.textContent = d.state === 'Draft' ? 'Map (not public yet)' : 'Map';
     }, function () {});
   }
@@ -505,6 +520,7 @@
   /* ── Explore Montgomery Area Watersheds (|S9-P22): #/watersheds, and #/watersheds/<HUC-12> for one of them ── */
   // Where OpenStreetMap's search looks: around the 37 watersheds.
   var SHEDBOX = '-86.59,32.55,-85.85,31.83';
+  var ALL_SAY = 'The 37 watersheds around Montgomery, from the U.S. Geological Survey.';
   var ex = { map: null, mark: null, pins: null, pinLayer: null, info: null };
   function drawSheds(code) {
     var v = $('view');
@@ -529,6 +545,7 @@
     var mc = el('section', 'card'), box = el('div', 'map');
     box.id = 'ex-map';
     var say = el('p', 'muted', 'Loading the map…');
+    ex.say = say;
     mc.appendChild(box); mc.appendChild(say);
     v.appendChild(mc);
     ex.info = el('section', 'card shed-info');
@@ -548,7 +565,9 @@
         if (!list.length) { results.appendChild(el('li', 'muted', 'Nothing found around Montgomery. Try other words, or tap the map.')); return; }
         list.forEach(function (x) {
           var li = el('li');
-          li.appendChild(button(x.display_name, 'small link', function () { results.textContent = ''; pickAt(Number(x.lat), Number(x.lon), 'Found'); }));
+          li.appendChild(button(x.display_name, 'small link', function () {
+            holdStill(mc, function () { results.textContent = ''; pickAt(Number(x.lat), Number(x.lon), 'Found'); });
+          }));
           results.appendChild(li);
         });
       }, function () {});
@@ -563,7 +582,7 @@
       ex.map.fitBounds(window.MCEWSheds.bounds());
       window.MCEWSheds.layer(ex.map, { fill: true }).on();
       ex.map.on('click', function (e) { pickAt(e.latlng.lat, e.latlng.lng, ''); });
-      say.textContent = 'The 37 watersheds around Montgomery, from the U.S. Geological Survey.';
+      say.textContent = ALL_SAY;
       var f = code && window.MCEWSheds.byCode(code);
       if (f) pick(f, true);
       else if (code) toast('That watershed isn\'t on this map.', true);
@@ -571,6 +590,7 @@
       api('pins').then(function (d) {
         if (ex.map !== map) return;
         ex.pins = d.pins; drawPinDots();
+        if (d.pins.length) mapNote(map, 'Pins may not be precise: each was placed from the agenda\'s address or description.');
         if (!info.hidden) drawShedInfo(window.MCEWSheds.byCode(window.MCEWSheds.layer(map).picked()));
       }, function (err) {
         if (ex.map !== map) return;
@@ -616,17 +636,26 @@
       window.MCEWSheds.layer(ex.map).pick('');
       ex.info.hidden = false; ex.info.textContent = '';
       ex.info.appendChild(el('p', 'muted', 'That place is outside the 37 watersheds on this map.'));
+      ex.say.textContent = 'That place is outside the 37 watersheds on this map.';
       if (label) ex.map.setView([lat, lng], 12);
       return;
     }
     pick(f, !!label);
   }
+  // Nothing scrolls (|C1329): the details go below the map, and the line under the map says so.
   function pick(f, fit) {
     var b = window.MCEWSheds.layer(ex.map).pick(f.properties.huc12);
     if (fit && b) ex.map.fitBounds(b, { padding: [12, 12] });
     try { history.replaceState(null, '', '#/watersheds/' + f.properties.huc12); } catch (e) { /* the address stays as it was */ }
+    ex.say.textContent = f.properties.name + ': its details are below the map.';
     drawShedInfo(f);
-    if (fit) setTimeout(function () { ex.info.scrollIntoView({ block: 'nearest' }); }, 0);
+  }
+  // A change above the map (a list of results closing) leaves the map where it was on the screen (|C1329).
+  function holdStill(anchor, change) {
+    var top = anchor.getBoundingClientRect().top;
+    change();
+    var moved = anchor.getBoundingClientRect().top - top;
+    if (moved) window.scrollBy(0, moved);
   }
   // What a picked watershed shows (|Q1053 (b)): its name and size, its larger watersheds, where its water goes,
   // and the agenda items pinned in it.
@@ -635,6 +664,7 @@
     var p = f.properties, a = window.MCEWSheds.about(f), box = ex.info;
     box.hidden = false; box.textContent = '';
     box.appendChild(el('h2', null, p.name));
+    if (p.note) box.appendChild(el('p', 'shed-note', p.note));   // where the rivers meet (|Q1057 (b))
     box.appendChild(el('p', 'muted', p.acres.toLocaleString('en-US') + ' acres · HUC-12 ' + p.huc12));
     var larger = el('p', 'flow');
     larger.appendChild(el('strong', null, 'Larger watersheds: '));

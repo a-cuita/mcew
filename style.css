@@ -142,3 +142,9 @@ a.btn { text-decoration: none; display: inline-block; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--card); color: var(--text); }
 /* The item the explorer's link points to. */
 .item.flash { box-shadow: 0 0 0 3px var(--today); }
+/* The note on a map with an approved pin (|M1743): small and amber, in the corner, taking no taps. */
+.leaflet-control.map-note { pointer-events: none; max-width: min(200px, 60%); background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; border-radius: 6px;
+  padding: 3px 7px; font: 600 11.5px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.leaflet-control.map-note[hidden] { display: none !important; }
+/* Where the rivers meet (|Q1057 (b)). */
+.shed-note { margin: 0 0 4px; font-weight: 600; color: var(--pc); }
