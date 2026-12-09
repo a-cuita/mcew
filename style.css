@@ -139,7 +139,10 @@ a.btn { text-decoration: none; display: inline-block; }
 .shed-info .flow { margin: 6px 0; overflow-wrap: anywhere; }
 .pin-subject { font-size: 0.9rem; overflow-wrap: anywhere; }
 .leaflet-popup-content .mrow { border-top: 0; padding: 0; color: var(--text); }
-.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--card); color: var(--text); }
+/* A map's bubbles follow light and dark (your Dec 9 note): the map's own stylesheet loads after this one and paints
+   them white, so these rules name the map too, to win. */
+.map .leaflet-popup-content-wrapper, .map .leaflet-popup-tip { background: var(--card); color: var(--text); }
+.map .leaflet-container a.leaflet-popup-close-button, .map a.leaflet-popup-close-button { color: var(--dim); }
 /* The item the explorer's link points to. */
 .item.flash { box-shadow: 0 0 0 3px var(--today); }
 /* The note on a map with an approved pin (|M1743): small and amber, in the corner, taking no taps. */

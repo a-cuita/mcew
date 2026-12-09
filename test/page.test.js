@@ -587,6 +587,23 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('a member, after: no errors', errs.length === 0, errs);
     await ctx.close();
 
+    // Dark mode (your Dec 9 note): a pinned item's bubble on the map, dark with light words, not light on light.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.emulateMedia({ colorScheme: 'dark' });
+    await pg.goto(SITE + '#/watersheds');
+    await pg.waitForSelector('.leaflet-mcewDots-pane path');
+    await pg.click('.leaflet-mcewDots-pane path');
+    await pg.waitForSelector('.leaflet-popup-content .mrow');
+    const bubble = await pg.evaluate(() => {
+      const lum = c => { const v = c.match(/\d+/g).slice(0, 3).map(Number); return (0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2]) / 255; };
+      return { bg: lum(getComputedStyle(document.querySelector('.leaflet-popup-content-wrapper')).backgroundColor), text: lum(getComputedStyle(document.querySelector('.leaflet-popup-content strong')).color) };
+    });
+    check('dark mode: a pinned item\'s bubble is dark, its words light', bubble.bg < 0.3 && bubble.text > 0.7, bubble);
+    await pg.waitForTimeout(400);
+    await shot(pg, '17-dark-bubble');
+    check('dark mode: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
     // Use my location (|Q1052 (a)): asked only on the press, and it stays on the phone.
     ({ pg, ctx, errs } = await open(b, true, { geo: { latitude: 32.3777, longitude: -86.3006 } }));
     await pg.goto(SITE + '#/watersheds');

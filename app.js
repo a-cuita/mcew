@@ -633,7 +633,7 @@
     ex.pinLayer = L.layerGroup().addTo(ex.map);
     ex.pins.forEach(function (p) {
       var b = BODIES[p.body] || EV, d = L.circleMarker([p.lat, p.lng], { pane: 'mcewDots', radius: 7, color: '#fff', weight: 2, fillColor: dotColour(p.body), fillOpacity: 1 });
-      d.bindPopup(function () { return pinRow(p, b); });
+      d.bindPopup(function () { return pinRow(p, b); }, { maxWidth: 240, autoPanPaddingTopLeft: [12, 72], autoPanPaddingBottomRight: [12, 12] });   // fits a phone's map, clear of the note in the corner
       d.addTo(ex.pinLayer);
     });
   }
