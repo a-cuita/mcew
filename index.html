@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCEW · Montgomery Civic & Enviro Watch</title>
 <meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header class="top">
@@ -74,10 +74,10 @@
 </div>
 
 <!-- Where an item is (|S9-P17): the map, from an item's ⋯. An admin searches, places the pin, and approves it.
-     Its Watersheds switch (|S9-P22) shows the watersheds, and which one the pin is in. -->
+     Its Watersheds switch (|S9-P22) shows the watersheds, and which one the pin is in. Close is the × at its top right (|C1339). -->
 <div class="scrim" id="mapsheet" hidden>
   <div class="sheet wide" role="dialog" aria-labelledby="mp-head">
-    <h2 id="mp-head">Map</h2>
+    <div class="sheet-head"><h2 id="mp-head">Map</h2><button class="x" id="mp-close" type="button" aria-label="Close" title="Close">×</button></div>
     <p class="words" id="mp-words"></p>
     <div id="mp-admin" hidden>
       <form class="find" id="mp-find" novalidate>
@@ -94,11 +94,10 @@
       <a class="btn small" id="mp-apple" target="_blank" rel="noopener">Directions in Apple Maps</a>
       <a class="btn small" id="mp-google" target="_blank" rel="noopener">Directions in Google Maps</a>
     </div>
-    <div class="row">
+    <div class="row" id="mp-acts">
       <button class="btn" id="mp-suggest" type="button" hidden>Use the suggestion</button>
       <button class="btn" id="mp-save" type="button">Save</button>
       <button class="btn primary" id="mp-approve" type="button">Approve</button>
-      <button class="btn" id="mp-close" type="button">Close</button>
     </div>
   </div>
 </div>
@@ -108,6 +107,6 @@
 <footer class="foot">MCEW is a community project. Agenda items come from the City of Montgomery's published agendas.</footer>
 <script src="config.js?v=1"></script>
 <script src="sheds.js?v=1"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

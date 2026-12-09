@@ -123,7 +123,13 @@ const seen = api('thread', { item: key, token: ana }).data.comments.find(c => c.
 check('hidden: others see it\'s hidden without its words; an admin still sees them', seen.hidden && seen.text === '' && seenAdmin.text === 'The trucks would come right past the school.', [seen, seenAdmin]);
 check('…and it no longer counts on the meeting', api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === key).comments === 10, null);
 api('hide', { token: adm.token, commentId: cid, hidden: false });
-check('shown again', !api('thread', { item: key }).data.comments.find(c => c.id === cid).hidden, null);
+check('shown again', !api('thread', { item: key, token: ana }).data.comments.find(c => c.id === cid).hidden, null);
+// The sign-in wall (|S9-P25): the comments' words for members only; how many, for anyone.
+const walled = api('thread', { item: key }), stale = api('thread', { item: key, token: 'nonsense' });
+check('signed out, an item\'s comments: refused, "Sign in to read the comments."', walled.ok === false && walled.error === 'Sign in to read the comments.' && walled.code === 'signed-out' && !('data' in walled), walled);
+check('…and with a sign-in that no longer works', stale.ok === false && stale.code === 'signed-out', stale);
+check('…while how many there are still shows to anyone, on the agenda and the calendar', api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === key).comments === 11 &&
+  api('meetings').data.meetings[0].comments > 0, null);
 // Inviting people, for an admin.
 check('a member can\'t invite', /Only an admin/.test(api('invite', { token: ana, emails: 'bee@example.org' }).error), null);
 check('an address that isn\'t one: refused, named', /These don't look like email addresses: not-an-email\./.test(api('invite', { token: adm.token, emails: 'bee@example.org, not-an-email' }).error), null);

@@ -148,3 +148,12 @@ a.btn { text-decoration: none; display: inline-block; }
 .leaflet-control.map-note[hidden] { display: none !important; }
 /* Where the rivers meet (|Q1057 (b)). */
 .shed-note { margin: 0 0 4px; font-weight: 600; color: var(--pc); }
+/* The map pop-up's close (|C1339): an × at its top right, staying in reach as the pop-up scrolls. */
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; position: sticky; top: -18px; margin: -18px -18px 0; padding: 14px 14px 4px 18px; background: var(--card); z-index: 2; border-radius: 14px 14px 0 0; }
+.sheet-head h2 { margin: 4px 0 4px; overflow-wrap: anywhere; }
+.x { flex: none; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); font: 400 1.5rem/1 system-ui, sans-serif; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent; transition: transform 0.08s ease; }
+.x:active { transform: scale(0.92); background: var(--line); }
+/* Comments, for members (|S9-P25): what someone signed out sees on opening 💬. */
+.wall { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.wall p { margin: 0 0 8px; }

@@ -389,7 +389,7 @@
     mp.it = it; mp.pin = null;
     $('mp-head').textContent = (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '');
     $('mp-words').textContent = [it.subject, it.address].filter(Boolean).join('\n');
-    $('mp-admin').hidden = !admin; $('mp-save').hidden = !admin; $('mp-approve').hidden = !admin; $('mp-suggest').hidden = true;
+    $('mp-admin').hidden = !admin; $('mp-acts').hidden = !admin; $('mp-suggest').hidden = true;
     $('mp-dir').hidden = true; $('mp-results').textContent = ''; $('mp-q').value = ''; $('mp-shed').hidden = true;
     $('mp-say').textContent = 'Loading the map…';
     $('mapsheet').hidden = false;
@@ -763,10 +763,23 @@
   }
 
   /* ── An item's comments ── */
+  // Comments are for members (|S9-P25): signed out, the count shows, and opening it asks you to sign in.
+  // The backend refuses them too, so nothing here is what keeps them private.
   function loadThread(box, key, tb) {
+    if (!state.token) { drawWall(box, key, tb); return; }
     box.textContent = '';
     box.appendChild(el('p', 'muted', 'Loading the comments…'));
-    api('thread', { item: key }).then(function (d) { drawThread(box, key, d, tb); }, function (err) { failed(box, err); });
+    api('thread', { item: key }).then(function (d) {
+      if (d.me && !state.me) { state.me = d.me; drawWho(); }
+      drawThread(box, key, d, tb);
+    }, function (err) { if (err.code === 'signed-out') drawWall(box, key, tb); else failed(box, err); });
+  }
+  function drawWall(box, key, tb) {
+    box.textContent = '';
+    var w = el('div', 'wall');
+    w.appendChild(el('p', null, 'Sign in to read the comments and join the conversation.'));
+    w.appendChild(button('Sign in', 'primary', function () { openSignIn(function () { drawWho(); loadThread(box, key, tb); }); }));
+    box.appendChild(w);
   }
   function drawThread(box, key, d, tb) {
     box.textContent = '';

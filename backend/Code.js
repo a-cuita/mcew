@@ -409,8 +409,12 @@ function tally_(reactions, target, me) {
 /* ── Comments ── */
 
 // An item's comments, oldest first, each with its replies; a hidden one shows as hidden (its text to admins only).
+// An item's comments, for members only (|S9-P25, your Dec 9 words): anyone can see how many there are, on the
+// calendar and the agenda, but their words, names and reactions need a sign-in.
 function thread_(req) {
-  var it = itemByKey_(String(req.item || '')), me = accountOf_(req.token, false), admin = !!(me && me.Role === 'Admin');
+  var me = accountOf_(req.token, false);
+  if (!me) { var out = new Error('Sign in to read the comments.'); out.code = 'signed-out'; throw out; }
+  var it = itemByKey_(String(req.item || '')), admin = me.Role === 'Admin';
   var names = {};
   rows_(TAB.accounts).forEach(function (a) { names[a['Account ID']] = a.Name; });
   var reactions = rows_(TAB.reactions);

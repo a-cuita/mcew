@@ -307,6 +307,11 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Save: kept for admins only, and ⋯ says so', (await pg.textContent('#toast')) === 'Saved: only admins see it.' && placed()[3] === 'Draft' && placed()[1] === 32.3605 &&
       (await pg.textContent(it7 + ' .menu .btn')) === 'Map (not public yet)', placed());
     check('…no note on a pin not yet approved', !(await pg.isVisible('#mp-map .map-note')), null);
+    const xAt = await pg.evaluate(() => { const s = document.querySelector('#mapsheet .sheet').getBoundingClientRect(), x = document.getElementById('mp-close').getBoundingClientRect();
+      return { right: Math.round(s.right - x.right), top: Math.round(x.top - s.top), text: document.getElementById('mp-close').textContent, label: document.getElementById('mp-close').getAttribute('aria-label'),
+        bottomClose: [...document.querySelectorAll('#mapsheet .btn')].some(b => b.textContent.trim() === 'Close') }; });
+    check('the map pop-up\'s close is an × at its top right, and there\'s no Close button at the bottom (|C1339)', xAt.text === '×' && xAt.label === 'Close' && xAt.right >= 0 && xAt.right <= 24 &&
+      xAt.top >= 0 && xAt.top <= 24 && !xAt.bottomClose, xAt);
     await pg.click('#mp-approve');
     await pg.waitForFunction(() => /^Approved/.test(document.getElementById('toast').textContent));
     check('Approve: public', (await pg.textContent('#toast')) === 'Approved: everyone can see it now.' && placed()[3] === 'Approved' && /Public/.test(await pg.textContent('#mp-say')), placed());
@@ -318,9 +323,20 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     // Someone signed out: ⋯ only where a pin is approved; the pin, and directions.
     const shedsBefore = fetchedSheds.length;
     ({ pg, ctx, errs } = await open(b, true));
+    const postedBefore = posted.length;
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .more');
+    // The sign-in wall (|S9-P25): how many comments, for anyone; their words, for members.
+    check('signed out: item 7 still says how many comments it has', /^💬 \d+ comments?$/.test(await pg.textContent(it7 + ' .talk')), await pg.textContent(it7 + ' .talk'));
+    await pg.click(it7 + ' .talk');
+    await pg.waitForSelector(it7 + ' .wall');
+    check('…opening them asks you to sign in, and shows none of them', (await pg.textContent(it7 + ' .wall p')) === 'Sign in to read the comments and join the conversation.' &&
+      !(await pg.$(it7 + ' .comment')) && !posted.slice(postedBefore).some(x => /"action":"thread"/.test(x)), posted.slice(postedBefore));
+    await shot(pg, '8a-wall');
+    check('on a phone, the sign-in prompt doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await pg.click(it7 + ' .talk');
     check('signed out: ⋯ on item 7, which has an approved pin, and none on item 3', !(await pg.$('#item-2026-12-01-City-Council-3 .more')), null);
+    const wallMapCheck = async () => check('signed out, the map pop-up: no row of admin\'s buttons at its foot', await pg.isHidden('#mp-acts'), null);
     await pg.click(it7 + ' .more');
     await pg.click(it7 + ' .menu .btn >> text=Map');
     await pg.waitForSelector('#mapsheet .leaflet-marker-icon');
@@ -329,6 +345,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       await pg.isHidden('#mp-find') && !(await pg.$('.leaflet-tooltip')), await pg.getAttribute('#mp-apple', 'href'));
     check('…and the note in its corner: the location may not be precise (|M1743)', (await pg.textContent('#mp-map .map-note')) === 'Location may not be precise: placed from the agenda\'s address or description.' &&
       await pg.isVisible('#mp-map .map-note'), await pg.textContent('#mp-map .map-note'));
+    await wallMapCheck();
     await shot(pg, '8-map-public');
     await pg.click('#mp-sheds');
     await pg.waitForSelector('#mp-shed:not([hidden])');
@@ -408,6 +425,20 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('← The calendar goes back', (await pg.evaluate(() => location.hash)) === '#/', null);
     check('the watersheds came from the site\'s own file, once a visit', fetchedSheds.length - shedsBefore === 1 && /watersheds\.json\?v=1$/.test(fetchedSheds[shedsBefore]), fetchedSheds);
     check('signed out: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
+    // A report email's link, opened signed out (|S9-P25): the sign-in prompt, then the comment, lit up.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(link);
+    await pg.waitForSelector(it7 + ' .wall');
+    check('a report link signed out: the sign-in prompt where the comment would be', !(await pg.$('.comment')), null);
+    await pg.click(it7 + ' .wall .btn');
+    await pg.fill('#si-email', 'ana@example.org'); await pg.click('#si-go');
+    await pg.waitForSelector('#si-code-row:not([hidden])');
+    await pg.fill('#si-code', g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1]); await pg.click('#si-go');
+    await pg.waitForSelector('.comment.flash');
+    check('…signed in: the comments, with the reported one lit up', /The trucks would pass the school\./.test(await pg.textContent('.comment.flash')) && /Ana A\./.test(await pg.textContent('#who')), await pg.textContent('#who'));
+    check('the report link: no page errors', errs.length === 0, errs);
     await ctx.close();
 
     // Use my location (|Q1052 (a)): asked only on the press, and it stays on the phone.
