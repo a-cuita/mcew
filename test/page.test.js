@@ -521,8 +521,12 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const wf = Object.values(g.DriveApp.__folders).find(f => f.name === 'Waiting for approval');
     wf.createFile(g.Utilities.newBlob([1, 2, 3], 'application/pdf', 'Galbraith Mill WMP.pdf'));
     await pg.reload();
-    await pg.waitForSelector('.doc .btn >> text=Add');
-    await pg.click('.doc .btn >> text=Add');
+    await pg.waitForSelector('.doc.stray .btn >> text=Add');
+    const strayBox = await pg.$eval('.doc.stray .doc-title', e => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), text: e.textContent }; });
+    check('a file put in Drive by hand: listed like the others, its name on one line, with Add (your Dec 9 note)', strayBox.text === 'Galbraith Mill WMP.pdf' && strayBox.w > 120 && strayBox.h < 30 &&
+      /PDF · 1 KB · in Waiting for approval/.test(await pg.textContent('.doc.stray .doc-meta')), strayBox);
+    await shot(pg, '15c-stray');
+    await pg.click('.doc.stray .btn >> text=Add');
     await pg.waitForSelector('#docsheet:not([hidden])');
     await pg.waitForFunction(() => document.getElementById('doc-shed').options.length > 30);
     await pg.fill('#doc-title', 'Galbraith Mill Watershed Management Plan');

@@ -960,13 +960,16 @@
           .forEach(function (t) { steps.appendChild(el('li', null, t)); });
         w.appendChild(steps);
         if (!(d.strays || []).length) w.appendChild(el('p', 'muted', 'None.'));
+        // Laid out as the other documents are: the kind of file, then its name, size and Add (your Dec 9 note).
         (d.strays || []).forEach(function (f) {
-          var r = el('div', 'doc');
-          r.appendChild(el('span', 'doc-title', f.name));
-          r.appendChild(el('p', 'muted doc-meta', kindOf(f.name) + ' · ' + sizeOf(f.size)));
-          var acts = el('div', 'c-acts');
-          acts.appendChild(button('Add', 'small link', function () { openDocSheet({ mode: 'stray', stray: f, places: [] }, redraw); }));
-          r.appendChild(acts);
+          var r = el('div', 'doc stray'), body = el('div', 'doc-body');
+          r.appendChild(docThumb({ name: f.name, thumb: '' }));
+          r.appendChild(body);
+          body.appendChild(el('span', 'doc-title', f.name));
+          body.appendChild(el('p', 'muted doc-meta', kindOf(f.name) + ' · ' + sizeOf(f.size) + ' · in Waiting for approval'));
+          var acts = el('div', 'row');
+          acts.appendChild(button('Add', 'small primary', function () { openDocSheet({ mode: 'stray', stray: f, places: [] }, redraw); }));
+          body.appendChild(acts);
           w.appendChild(r);
         });
         body.appendChild(w);
