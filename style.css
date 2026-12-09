@@ -196,3 +196,4 @@ a.btn { text-decoration: none; display: inline-block; }
 .lib-tools input { grid-column: 1 / -1; }
 .lib-tools input, .lib-tools select { width: 100%; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .lib-count { margin: 0 0 4px; }
+.over-20 { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }

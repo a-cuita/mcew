@@ -949,29 +949,29 @@
       body.textContent = '';
       var waiting = d.docs.filter(function (x) { return x.state === 'Waiting' && seenAs(x); }), shown = d.docs.filter(function (x) { return x.state === 'Approved'; });
       if (admin) {
-        var w = el('section', 'card');
-        w.appendChild(el('h2', null, 'Waiting for approval' + (waiting.length ? ' (' + waiting.length + ')' : '')));
-        if (!waiting.length) w.appendChild(el('p', 'muted', 'Nothing waiting.'));
+        // Waiting for approval (your Dec 9 note): what members shared, and the files put in Drive by hand, together.
+        var w = el('section', 'card'), strays = d.strays || [], n = waiting.length + strays.length;
+        w.appendChild(el('h2', null, 'Waiting for approval' + (n ? ' (' + n + ')' : '')));
+        if (!n) w.appendChild(el('p', 'muted', 'Nothing waiting.'));
         waiting.forEach(function (x) { w.appendChild(libRow(x, redraw)); });
-        w.appendChild(el('h3', null, 'In Drive, not on the site yet'));
-        w.appendChild(el('p', 'hint', 'A file over 20 MB:'));
-        var steps = el('ol', 'hint steps');
-        ['In Google Drive, put it in MCEW Documents › Waiting for approval.', 'Reload this page: it shows here.', 'Press Add, give it a title and its places, and press Add and approve.']
-          .forEach(function (t) { steps.appendChild(el('li', null, t)); });
-        w.appendChild(steps);
-        if (!(d.strays || []).length) w.appendChild(el('p', 'muted', 'None.'));
-        // Laid out as the other documents are: the kind of file, then its name, size and Add (your Dec 9 note).
-        (d.strays || []).forEach(function (f) {
-          var r = el('div', 'doc stray'), body = el('div', 'doc-body');
+        // A file put in Drive by hand: laid out as the others are, with Add.
+        strays.forEach(function (f) {
+          var r = el('div', 'doc waiting stray'), body = el('div', 'doc-body');
           r.appendChild(docThumb({ name: f.name, thumb: '' }));
           r.appendChild(body);
           body.appendChild(el('span', 'doc-title', f.name));
-          body.appendChild(el('p', 'muted doc-meta', kindOf(f.name) + ' · ' + sizeOf(f.size) + ' · in Waiting for approval'));
+          body.appendChild(el('p', 'muted doc-meta', kindOf(f.name) + ' · ' + sizeOf(f.size)));
+          body.appendChild(el('p', 'doc-wait', 'Put in Drive by hand: not on the site yet'));
           var acts = el('div', 'row');
           acts.appendChild(button('Add', 'small primary', function () { openDocSheet({ mode: 'stray', stray: f, places: [] }, redraw); }));
           body.appendChild(acts);
           w.appendChild(r);
         });
+        w.appendChild(el('p', 'hint over-20', 'A file over 20 MB:'));
+        var steps = el('ol', 'hint steps');
+        ['In Google Drive, put it in MCEW Documents › Waiting for approval.', 'Reload this page: it shows here, under Waiting for approval.', 'Press Add, give it a title and its places, and press Add and approve.']
+          .forEach(function (t) { steps.appendChild(el('li', null, t)); });
+        w.appendChild(steps);
         body.appendChild(w);
       } else if (waiting.length) {
         var mineBox = el('section', 'card');

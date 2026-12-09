@@ -523,8 +523,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.reload();
     await pg.waitForSelector('.doc.stray .btn >> text=Add');
     const strayBox = await pg.$eval('.doc.stray .doc-title', e => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), text: e.textContent }; });
-    check('a file put in Drive by hand: listed like the others, its name on one line, with Add (your Dec 9 note)', strayBox.text === 'Galbraith Mill WMP.pdf' && strayBox.w > 120 && strayBox.h < 30 &&
-      /PDF · 1 KB · in Waiting for approval/.test(await pg.textContent('.doc.stray .doc-meta')), strayBox);
+    check('a file put in Drive by hand: under Waiting for approval, counted, laid out like the others, with Add (your Dec 9 notes)', strayBox.text === 'Galbraith Mill WMP.pdf' && strayBox.w > 120 && strayBox.h < 30 &&
+      /Waiting for approval \(1\)/.test(await pg.textContent('#view')) && (await pg.textContent('.doc.stray .doc-wait')) === 'Put in Drive by hand: not on the site yet' &&
+      !/In Drive, not on the site yet/.test(await pg.textContent('#view')), strayBox);
     await shot(pg, '15c-stray');
     await pg.click('.doc.stray .btn >> text=Add');
     await pg.waitForSelector('#docsheet:not([hidden])');
@@ -534,7 +535,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#doc-go');
     await pg.waitForSelector('#docsheet', { state: 'hidden' });
     await pg.waitForFunction(() => /Galbraith Mill Watershed Management Plan/.test(document.getElementById('view').textContent));
-    check('a file put in Drive by hand: Add, a place, Add and approve: "Added and approved."', (await pg.textContent('#toast')) === 'Added and approved.' && /None\./.test(await pg.textContent('#view')), await pg.textContent('#toast'));
+    check('a file put in Drive by hand: Add, a place, Add and approve: "Added and approved."', (await pg.textContent('#toast')) === 'Added and approved.' && /Nothing waiting\./.test(await pg.textContent('#view')), await pg.textContent('#toast'));
     // The Library's tools (your Dec 9 ask): search, sort, a watershed filter.
     check('the Library: two documents, newest first', (await pg.textContent('.lib-count')) === '2 documents.' &&
       (await pg.$$eval('.lib-tools + .lib-count + div .doc-title', ts => ts.map(t => t.textContent))).join(' | ') === 'Galbraith Mill Watershed Management Plan | The truck route', null);
