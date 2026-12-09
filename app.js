@@ -91,12 +91,18 @@
   }
 
   /* ── Who's signed in ── */
+  // "View as a member" (|S9-P25): an admin sees the site as a member does, without the admin's buttons, on this phone,
+  // until switched back. Only the page changes; the backend still knows you're an admin.
+  var asMember = store('get', 'mcew-as-member') === '1';
+  function isAdmin() { return !!(state.me && state.me.admin && !asMember); }
+  function setAsMember(on) { asMember = on; store('set', 'mcew-as-member', on ? '1' : '0'); drawWho(); route(); toast(on ? 'Viewing as a member.' : 'Back to the admin view.'); }
   function drawWho() {
     var w = $('who');
     w.textContent = '';
     if (state.me) {
-      w.appendChild(el('span', 'me', state.me.name + (state.me.admin ? ' · admin' : '')));
-      if (state.me.admin) w.appendChild(button('Invite', 'small', openInvite));
+      w.appendChild(el('span', 'me', state.me.name + (isAdmin() ? ' · admin' : state.me.admin ? ' · as a member' : '')));
+      if (isAdmin()) w.appendChild(button('Invite', 'small', openInvite));
+      if (state.me.admin && asMember) w.appendChild(button('Admin view', 'small', function () { setAsMember(false); }));
       w.appendChild(button('Sign out', 'small', function () { api('signOut').catch(function () {}); signedOut(); route(); toast('Signed out.'); }));
     } else {
       w.appendChild(button('Sign in', 'small primary', openSignIn));
@@ -186,7 +192,7 @@
     Object.keys(BODIES).forEach(function (b) { var s = el('span', 'tag ' + BODIES[b].cls, b); legend.appendChild(s); });
     legend.appendChild(el('span', 'tag ' + EV.cls, EV.name));
     intro.appendChild(legend);
-    if (state.me && state.me.admin) {
+    if (isAdmin()) {
       var add = el('div', 'row');
       add.appendChild(button('Add to the calendar', 'small', function () { openEntry(null); }));
       intro.appendChild(add);
@@ -285,7 +291,7 @@
       if (d.entry && d.entry.note) head.appendChild(el('p', 'note', d.entry.note));
       head.appendChild(el('p', 'muted', d.pending ? 'The agenda isn\'t posted yet. Its items show here once it is.' :
         d.items.length + ' item' + (d.items.length === 1 ? '' : 's') + ' on the agenda.'));
-      if (state.me && state.me.admin) {
+      if (isAdmin()) {
         var row = el('div', 'row');
         row.appendChild(button(d.entry ? 'Change' : 'Add a time or note', 'small', function () {
           openEntry(d.entry || { kind: body, date: date, time: '', note: '' });
@@ -313,7 +319,7 @@
     if (it.outcome) top.appendChild(el('span', 'outcome', it.outcome + (it.vote ? ' · ' + it.vote : '')));
     c.appendChild(top);
     // ⋯, with Map in it (|S9-P17): for everyone once a pin is approved; for an admin, always. Nothing up front.
-    if (it.pin === 'Approved' || (state.me && state.me.admin)) {
+    if (it.pin === 'Approved' || isAdmin()) {
       var menu = el('div', 'menu'); menu.hidden = true;
       it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { menu.hidden = true; openMap(it); });
       menu.appendChild(it.mapBtn);
@@ -380,7 +386,7 @@
       if (e.place) c.appendChild(el('p', 'muted', e.place));
       if (e.note) c.appendChild(el('p', 'note', e.note));
       if (e.link) { var l = el('a', 'src', 'More about it'); l.href = e.link; l.target = '_blank'; l.rel = 'noopener'; c.appendChild(l); }
-      if (state.me && state.me.admin) { var row = el('div', 'row'); row.appendChild(button('Change', 'small', function () { openEntry(e); })); c.appendChild(row); }
+      if (isAdmin()) { var row = el('div', 'row'); row.appendChild(button('Change', 'small', function () { openEntry(e); })); c.appendChild(row); }
       if (focus) { state.open[e.key] = true; state.focus = focus; }
       talk(c, e.key, e.reactions, e.comments);
     }, function (err) { failed(c, err); });
@@ -403,7 +409,7 @@
     return leaflet;
   }
   function openMap(it) {
-    var admin = !!(state.me && state.me.admin);
+    var admin = isAdmin();
     mp.it = it; mp.pin = null;
     $('mp-head').textContent = (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '');
     $('mp-words').textContent = [it.subject, it.address].filter(Boolean).join('\n');
@@ -416,7 +422,7 @@
       if (!mp.map) {
         mp.map = L.map('mp-map', { zoomControl: true });
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(mp.map);
-        mp.map.on('click', function (e) { if (state.me && state.me.admin) placePin(e.latlng.lat, e.latlng.lng); });
+        mp.map.on('click', function (e) { if (isAdmin()) placePin(e.latlng.lat, e.latlng.lng); });
       }
       if (mp.layer) mp.layer.remove();
       mp.layer = L.layerGroup().addTo(mp.map);
@@ -480,7 +486,7 @@
   }
   $('mp-sheds').addEventListener('click', function () { shedsSwitch(!shedsOn); });
   function placePin(lat, lng, quiet) {
-    var admin = !!(state.me && state.me.admin), L = window.L;
+    var admin = isAdmin(), L = window.L;
     if (mp.pin) mp.pin.setLatLng([lat, lng]);
     else {
       mp.pin = L.marker([lat, lng], { draggable: admin, title: 'The pin' }).addTo(mp.layer);
@@ -495,7 +501,7 @@
     }
   }
   function mapSay(st) {
-    var admin = !!(state.me && state.me.admin);
+    var admin = isAdmin();
     $('mp-say').textContent = !admin ? 'Where this item is, as an admin placed it.' :
       st === 'moved' ? 'Moved. Save keeps it for admins; Approve makes it public.' :
       st === 'Approved' ? 'Public: everyone can see this pin.' :
@@ -709,7 +715,6 @@
     if (!here.length) box.appendChild(el('p', 'muted', 'None yet: no agenda item in this watershed has a public pin.'));
     here.forEach(function (x) { box.appendChild(pinRow(x, BODIES[x.body] || EV)); });
     if (state.token) {   // its documents, for members only (|S9-P25)
-      box.appendChild(el('h3', null, 'Documents'));
       var dbox = el('div', 'docs');
       box.appendChild(dbox);
       loadDocs(dbox, 'shed:' + p.huc12);
@@ -757,23 +762,41 @@
       if (after) after(got[0]);
     }, function (err) { failed(box, err); });
   }
+  // The documents drawer (your Dec 9 note): its own tinted box with its heading, apart from the item's own words.
   function drawDocs(box, place, d) {
     box.textContent = '';
-    if (!d.docs.length) box.appendChild(el('p', 'muted', 'No documents here yet.'));
-    d.docs.forEach(function (x) { box.appendChild(docRow(x, function () { loadDocs(box, place); })); });
+    box.appendChild(el('h3', 'docs-head', 'Documents'));
+    var list = d.docs.filter(seenAs);
+    if (!list.length) box.appendChild(el('p', 'muted', 'No documents here yet.'));
+    list.forEach(function (x) { box.appendChild(docRow(x, function () { loadDocs(box, place); })); });
     var row = el('div', 'row');
     row.appendChild(button('Add a document', 'small', function () { openDocSheet({ mode: 'share', places: [place] }, function () { loadDocs(box, place); }); }));
     box.appendChild(row);
   }
+  // Viewing as a member, someone else's document waiting for approval isn't shown, as for a member.
+  function seenAs(x) { return x.state !== 'Waiting' || x.mine || isAdmin(); }
   function docRow(x, redraw) {
-    var admin = !!(state.me && state.me.admin), r = el('div', 'doc' + (x.state === 'Waiting' ? ' waiting' : ''));
+    var admin = isAdmin(), r = el('div', 'doc' + (x.state === 'Waiting' ? ' waiting' : '')), body = el('div', 'doc-body');
+    r.appendChild(docThumb(x));
+    r.appendChild(body);
     var t = x.url ? el('a', 'doc-title', x.title) : el('span', 'doc-title', x.title);
     if (x.url) { t.href = x.url; t.target = '_blank'; t.rel = 'noopener'; }
-    r.appendChild(t);
-    r.appendChild(el('p', 'muted doc-meta', [kindOf(x.name), sizeOf(x.size), 'shared by ' + x.by, shortDay(new Date(x.at).toISOString().slice(0, 10))].join(' · ')));
-    if (x.via) r.appendChild(el('p', 'doc-via', 'From its watershed, ' + x.via));
-    if (x.note) r.appendChild(el('p', 'doc-note', x.note));
-    if (x.state === 'Waiting') r.appendChild(el('p', 'doc-wait', x.mine && !admin ? 'Waiting for an admin to approve it: only you and the admins can see it.' : 'Waiting for approval'));
+    body.appendChild(t);
+    body.appendChild(el('p', 'muted doc-meta', [kindOf(x.name), sizeOf(x.size), 'shared by ' + x.by, shortDay(new Date(x.at).toISOString().slice(0, 10))].join(' · ')));
+    if (x.via) body.appendChild(el('p', 'doc-via', 'From its watershed, ' + x.via));
+    if (x.note) {
+      // Two lines, then "read more…" (your Dec 9 note); a tap shows it all.
+      var note = el('p', 'doc-note', x.note);
+      body.appendChild(note);
+      if (x.note.length > 90 || /\n/.test(x.note)) {
+        note.classList.add('clamp');
+        var more = el('button', 'read-more'), em = el('em', null, 'read more…');
+        more.type = 'button'; more.appendChild(em);
+        more.addEventListener('click', function () { note.classList.remove('clamp'); more.remove(); });
+        body.appendChild(more);
+      }
+    }
+    if (x.state === 'Waiting') body.appendChild(el('p', 'doc-wait', x.mine && !admin ? 'Waiting for an admin to approve it: only you and the admins can see it.' : 'Waiting for approval'));
     if (admin || (x.mine && x.state === 'Waiting')) {
       var acts = el('div', 'c-acts');
       if (admin) acts.appendChild(button(x.state === 'Waiting' ? 'Approve…' : 'Places', 'small link', function () { openDocSheet({ mode: 'edit', doc: x }, redraw); }));
@@ -782,9 +805,20 @@
         act(rm, admin ? 'Removing…' : 'Taking back…', function () { return api('removeDoc', { id: x.id }); }, admin ? 'Removed from the site.' : 'Taken back.').then(redraw, function () {});
       });
       acts.appendChild(rm);
-      r.appendChild(acts);
+      body.appendChild(acts);
     }
     return r;
+  }
+  // Its first page, as Google Drive draws it (your Dec 9 ask); until Drive has one, the kind of file.
+  function docThumb(x) {
+    var box = el('div', 'doc-thumb'), icon = function () { box.textContent = ''; box.appendChild(el('span', 'doc-kind', kindOf(x.name))); };
+    if (!x.thumb) { icon(); return box; }
+    var img = document.createElement('img');
+    img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = x.thumb;
+    img.addEventListener('error', icon);
+    box.appendChild(img);
+    if (x.url) box.addEventListener('click', function () { window.open(x.url, '_blank', 'noopener'); });
+    return box;
   }
 
   // The sheet: share a document (mode share), change one (edit, an admin), or add a file put in Drive by hand (stray).
@@ -792,7 +826,7 @@
   function openDocSheet(o, done) {
     ds.mode = o.mode; ds.doc = o.doc || null; ds.stray = o.stray || null; ds.done = done || null;
     ds.places = (o.doc ? o.doc.places : o.places || []).slice();
-    var share = o.mode === 'share', admin = !!(state.me && state.me.admin);
+    var share = o.mode === 'share', admin = !!(state.me && state.me.admin);   // the real role: an admin's own shows at once
     $('doc-head').textContent = share ? 'Add a document' : o.mode === 'stray' ? 'Add it from Drive' : 'The document';
     $('doc-say').textContent = share ? (admin ? 'As an admin, yours shows at once.' : 'An admin looks at it before others see it.') :
       o.mode === 'stray' ? o.stray.name + ' (' + sizeOf(o.stray.size) + '), from Waiting for approval in Drive. Adding it approves it.' :
@@ -900,13 +934,20 @@
     v.appendChild(head);
     if (!state.token) { head.appendChild(el('p', 'muted', 'Sign in to see the documents.')); return; }
     head.appendChild(el('p', 'muted', 'Shared by members, each shown with the agenda items and watersheds it belongs to.'));
+    if (state.me && state.me.admin) {   // the real role: an admin can look at the site as a member does
+      var sw = el('div', 'row'), vb = button(asMember ? 'Admin view' : 'View as a member', 'small toggle' + (asMember ? ' on' : ''), function () { setAsMember(!asMember); });
+      vb.setAttribute('aria-pressed', asMember ? 'true' : 'false');
+      sw.appendChild(vb);
+      if (asMember) sw.appendChild(el('span', 'muted', 'You\'re seeing what a member sees.'));
+      head.appendChild(sw);
+    }
     var body = el('div');
     body.appendChild(el('p', 'muted', 'Loading the documents…'));
     v.appendChild(body);
     Promise.all([api('docs', { place: 'all' }), loadDocMeta()]).then(function (got) {
-      var d = got[0], admin = !!(state.me && state.me.admin), redraw = function () { drawLibrary(); };
+      var d = got[0], admin = isAdmin(), redraw = function () { drawLibrary(); };
       body.textContent = '';
-      var waiting = d.docs.filter(function (x) { return x.state === 'Waiting'; }), shown = d.docs.filter(function (x) { return x.state === 'Approved'; });
+      var waiting = d.docs.filter(function (x) { return x.state === 'Waiting' && seenAs(x); }), shown = d.docs.filter(function (x) { return x.state === 'Approved'; });
       if (admin) {
         var w = el('section', 'card');
         w.appendChild(el('h2', null, 'Waiting for approval' + (waiting.length ? ' (' + waiting.length + ')' : '')));
@@ -937,8 +978,34 @@
       }
       var all = el('section', 'card');
       all.appendChild(el('h2', null, 'All documents'));
-      if (!shown.length) all.appendChild(el('p', 'muted', 'None yet.'));
-      shown.forEach(function (x) { all.appendChild(libRow(x, redraw)); });
+      // Search, sort and a watershed filter (your Dec 9 ask), all on the phone: nothing more is fetched.
+      var tools = el('div', 'lib-tools'), q = el('input'), sort = el('select'), shed = el('select'), count = el('p', 'muted lib-count'), list = el('div');
+      q.type = 'search'; q.placeholder = 'Search titles, notes and places'; q.setAttribute('aria-label', 'Search the documents');
+      [['new', 'Newest first'], ['old', 'Oldest first'], ['az', 'A to Z']].forEach(function (o) { var op = el('option', null, o[1]); op.value = o[0]; sort.appendChild(op); });
+      sort.setAttribute('aria-label', 'Sort');
+      var all0 = el('option', null, 'All watersheds'); all0.value = ''; shed.appendChild(all0);
+      var codes = {};
+      shown.forEach(function (x) { x.places.forEach(function (p) { if (/^shed:/.test(p)) codes[p.slice(5)] = true; }); });
+      Object.keys(codes).sort(function (a, b) { return (docMeta.sheds[a] || '') < (docMeta.sheds[b] || '') ? -1 : 1; }).forEach(function (c) {
+        var op = el('option', null, docMeta.sheds[c] || c); op.value = c; shed.appendChild(op);
+      });
+      shed.setAttribute('aria-label', 'Watershed');
+      tools.appendChild(q); tools.appendChild(sort); tools.appendChild(shed);
+      all.appendChild(tools); all.appendChild(count); all.appendChild(list);
+      var redrawList = function () {
+        var words = q.value.trim().toLowerCase(), code = shed.value, how = sort.value;
+        var hits = shown.filter(function (x) {
+          if (code && x.places.indexOf('shed:' + code) === -1) return false;
+          if (!words) return true;
+          return [x.title, x.note, x.name, x.by].concat(x.places.map(placeLabel)).join(' ').toLowerCase().indexOf(words) !== -1;
+        }).sort(function (a, b) { return how === 'az' ? a.title.localeCompare(b.title) : how === 'old' ? a.at - b.at : b.at - a.at; });
+        list.textContent = '';
+        count.textContent = !shown.length ? 'None yet.' : hits.length === shown.length ? shown.length + ' document' + (shown.length === 1 ? '' : 's') + '.' :
+          hits.length + ' of ' + shown.length + ' documents.';
+        hits.forEach(function (x) { list.appendChild(libRow(x, redraw)); });
+      };
+      q.addEventListener('input', redrawList); sort.addEventListener('change', redrawList); shed.addEventListener('change', redrawList);
+      redrawList();
       var row = el('div', 'row');
       row.appendChild(button('Add a document', 'small', function () { openDocSheet({ mode: 'share', places: ['library'] }, redraw); }));
       all.appendChild(row);
@@ -949,7 +1016,8 @@
   function libRow(x, redraw) {
     var r = docRow(x, redraw), chips = el('div', 'chips');
     x.places.forEach(function (p) { chips.appendChild(el('span', 'place', placeLabel(p))); });
-    r.insertBefore(chips, r.querySelector('.doc-meta').nextSibling);
+    var meta = r.querySelector('.doc-meta');
+    meta.parentNode.insertBefore(chips, meta.nextSibling);
     return r;
   }
 
@@ -1097,7 +1165,7 @@
       });
       acts.appendChild(rep);
     }
-    if (state.me && state.me.admin) {
+    if (isAdmin()) {
       var hb = button(c.hidden ? 'Show' : 'Hide', 'small link', function () {
         act(hb, c.hidden ? 'Showing…' : 'Hiding…', function () { return api('hide', { commentId: c.id, hidden: !c.hidden }); },
           c.hidden ? 'Shown again to everyone.' : 'Hidden. Only admins can see it now.').then(redraw, function () {});
@@ -1127,6 +1195,6 @@
   window.addEventListener('hashchange', route);
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
-  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); if (d.me && d.me.admin) route(); }, function () {});
+  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); if (d.me && d.me.admin) route(); }, function () {});   // the real role: the admin's page drawn again
   route();
 })();

@@ -59,6 +59,7 @@ async function open(b, connected, opt = {}) {
     rt.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'image/png', body: fs.readFileSync(f) });
   });
   await pg.route('https://tile.openstreetmap.org/**', rt => rt.fulfill({ contentType: 'image/png', body: TILE }));
+  await pg.route('https://drive.google.com/thumbnail**', rt => rt.fulfill({ contentType: 'image/png', body: TILE }));   // Drive's first-page pictures, stood in
   await pg.route('https://nominatim.openstreetmap.org/**', rt => { searched.push(rt.request().url()); rt.fulfill({ contentType: 'application/json', body: JSON.stringify(/q=Faraway/.test(rt.request().url()) ? FAR : FOUND), headers: { 'access-control-allow-origin': '*' } }); });
   await pg.route(API, async rt => {
     posted.push(rt.request().postData());
@@ -484,6 +485,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.setInputFiles('#doc-file', { name: 'Truck route.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a truck route') });
     check('…choosing another file clears that', (await pg.textContent('#doc-err')) === '', await pg.textContent('#doc-err'));
     await pg.fill('#doc-title', 'The truck route');
+    await pg.fill('#doc-note', 'From the hearing on Dec 1. The route runs past the school on Fleming Road and the creek crossing, both named in the staff report, page 4.');
     await pg.selectOption('#doc-shed', '031502010310');
     await pg.fill('#doc-item-q', 'warehouse');
     await pg.waitForSelector('#doc-item-results .btn');
@@ -529,7 +531,26 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('#docsheet', { state: 'hidden' });
     await pg.waitForFunction(() => /Galbraith Mill Watershed Management Plan/.test(document.getElementById('view').textContent));
     check('a file put in Drive by hand: Add, a place, Add and approve: "Added and approved."', (await pg.textContent('#toast')) === 'Added and approved.' && /None\./.test(await pg.textContent('#view')), await pg.textContent('#toast'));
+    // The Library's tools (your Dec 9 ask): search, sort, a watershed filter.
+    check('the Library: two documents, newest first', (await pg.textContent('.lib-count')) === '2 documents.' &&
+      (await pg.$$eval('.lib-tools + .lib-count + div .doc-title', ts => ts.map(t => t.textContent))).join(' | ') === 'Galbraith Mill Watershed Management Plan | The truck route', null);
+    await pg.fill('.lib-tools input', 'school');
+    check('…search finds the note\'s words: 1 of 2', (await pg.textContent('.lib-count')) === '1 of 2 documents.', await pg.textContent('.lib-count'));
+    await pg.fill('.lib-tools input', '');
+    await pg.selectOption('.lib-tools select >> nth=0', 'az');
+    check('…sorted A to Z', (await pg.$$eval('.lib-tools + .lib-count + div .doc-title', ts => ts.map(t => t.textContent))).join(' | ') === 'Galbraith Mill Watershed Management Plan | The truck route', null);
+    await pg.selectOption('.lib-tools select >> nth=1', '031502010310');
+    check('…filtered to Caney Branch-Catoma Creek: the truck route alone', (await pg.$$eval('.lib-tools + .lib-count + div .doc-title', ts => ts.map(t => t.textContent))).join(' | ') === 'The truck route', null);
     await shot(pg, '15-library-admin');
+    // View as a member (your Dec 9 note): the admin's buttons gone, until switched back.
+    await pg.click('button >> text=View as a member');
+    await pg.waitForSelector('button >> text=Admin view');
+    check('View as a member: no admin\'s section, no Places or Remove, and the top says so', !/Waiting for approval/.test(await pg.textContent('#view')) && !(await pg.$('.doc .btn >> text=Places')) &&
+      /MCEW Admin · as a member/.test(await pg.textContent('#who')) && !/Invite/.test(await pg.textContent('#who')), await pg.textContent('#who'));
+    await shot(pg, '15b-as-member');
+    await pg.click('#who .btn >> text=Admin view');
+    await pg.waitForSelector('.doc .btn >> text=Places');
+    check('…and Admin view brings them back', /MCEW Admin · admin/.test(await pg.textContent('#who')) && /Waiting for approval/.test(await pg.textContent('#view')), null);
     check('on a phone, the Library doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     check('an admin: no errors', errs.length === 0, errs);
     await ctx.close();
@@ -541,6 +562,16 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('a member: item 7 counts two documents, its own and its watershed\'s', (await pg.textContent(it7 + ' .docs-btn')) === '📄 2', await pg.textContent(it7 + ' .docs-btn'));
     await pg.click(it7 + ' .docs-btn');
     await pg.waitForSelector(it7 + ' .doc a');
+    check('the documents open in their own drawer, headed Documents (your Dec 9 note)', (await pg.textContent(it7 + ' .docs .docs-head')) === 'Documents' &&
+      (await pg.$eval(it7 + ' .docs', e => getComputedStyle(e).borderLeftStyle)) === 'solid', null);
+    await pg.waitForFunction(s => [...document.querySelectorAll(s + ' .doc-thumb img')].length === 2 && [...document.querySelectorAll(s + ' .doc-thumb img')].every(i => i.complete && i.naturalWidth > 0), it7);
+    check('…each with a picture of its first page, from Drive', (await pg.$$eval(it7 + ' .doc-thumb img', is => is.every(i => /^https:\/\/drive\.google\.com\/thumbnail\?id=X\d+&sz=w200$/.test(i.src)))), await pg.$$eval(it7 + ' .doc-thumb img', is => is.map(i => i.src)));
+    const clampH = await pg.$eval(it7 + ' .doc-note.clamp', e => e.clientHeight);
+    check('…a long note cut to two lines, with "read more…" in italics', clampH > 0 && clampH < 60 && (await pg.$eval(it7 + ' .read-more em', e => e.textContent)) === 'read more…', clampH);
+    await pg.click(it7 + ' .read-more');
+    const afterTap = await pg.evaluate(s => ({ clamp: document.querySelectorAll(s + ' .doc-note.clamp').length, more: document.querySelectorAll(s + ' .read-more').length,
+      notes: [...document.querySelectorAll(s + ' .doc-note')].map(n => n.textContent.slice(-12)) }), it7);
+    check('…and a tap shows it all', afterTap.clamp === 0 && afterTap.more === 0 && afterTap.notes.some(t => /page 4\.$/.test(t)), afterTap);
     const rows7 = await pg.$$eval(it7 + ' .doc', ds => ds.map(d => d.innerText.replace(/\s+/g, ' ')));
     check('…the watershed\'s plan says where it\'s from; each opens from its link', rows7.some(t => /Galbraith Mill Watershed Management Plan .*From its watershed, Galbraith Mill Creek-Coosa River/.test(t)) && rows7.some(t => /^The truck route/.test(t)) &&
       (await pg.$$eval(it7 + ' .doc a', as => as.every(a => a.href.startsWith('https://drive.google.com/file/d/') && a.target === '_blank'))), rows7);

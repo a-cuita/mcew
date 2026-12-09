@@ -715,7 +715,8 @@ function docOut_(d, me, names, via) {
   return { id: d['Doc ID'], title: String(d.Title), note: String(d.Note || ''), places: placesOf_(d.Places), state: String(d.State),
     name: String(d['File name']), type: String(d.Type), size: Number(d.Size) || 0, by: names[d.By] || 'Someone', at: ms_(d.At),
     mine: d.By === me['Account ID'], via: via || '',
-    url: approved || admin ? 'https://drive.google.com/file/d/' + d['File ID'] + '/view' : '' };
+    url: approved || admin ? 'https://drive.google.com/file/d/' + d['File ID'] + '/view' : '',
+    thumb: approved ? 'https://drive.google.com/thumbnail?id=' + d['File ID'] + '&sz=w200' : '' };   // its first page, drawn by Drive
 }
 function names_() { var n = {}; rows_(TAB.accounts).forEach(function (a) { n[a['Account ID']] = a.Name; }); return n; }
 // How many approved documents each item has, its watershed's included: for meeting_, signed in.
