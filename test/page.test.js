@@ -587,6 +587,34 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('a member, after: no errors', errs.length === 0, errs);
     await ctx.close();
 
+    // 319 grants in our watersheds (|S9-P26): a page of its own, open to anyone; names in full.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/watersheds');
+    await pg.waitForSelector('.link-319');
+    await pg.click('.link-319');
+    await pg.waitForSelector('.grant');
+    await pg.waitForSelector('#map-319 .leaflet-interactive');
+    const g319 = await pg.evaluate(() => ({ h1: document.querySelector('#view h1').textContent, cards: [...document.querySelectorAll('.grant')].map(c => c.querySelector('h2').textContent + ': ' + [...c.querySelectorAll('li')].map(l => l.textContent).join(', ')),
+      text: document.getElementById('view').innerText, shapes: document.querySelectorAll('#map-319 path.leaflet-interactive').length, mail: (document.querySelector('a[href^="mailto:"]') || {}).href }));
+    check('the watersheds page links to "319 grants in our watersheds", open to anyone', (await pg.evaluate(() => location.hash)) === '#/319' && g319.h1 === '319 grants in our watersheds', g319.h1);
+    check('…the three watersheds, each with its recipients named in full', g319.cards.sort().join(' | ') ===
+      'Caney Branch-Catoma Creek: Alabama State University | Galbraith Mill Creek-Coosa River: The Montgomery Zoo, Faulkner University | Jackson Lake-Alabama River: Help A Brother Out Foundation' &&
+      !/\bASU\b|\bHABO\b/.test(g319.text) && g319.shapes === 3, [g319.cards, g319.shapes]);
+    check('…what a 319 grant is, that a coalition is forming, and the email line', /Section 319 of the federal Clean Water Act/.test(g319.text) && /A coalition is forming around them\./.test(g319.text) &&
+      /Interested\? Email helpabrotherout\.319@gmail\.com\./.test(g319.text) && g319.mail === 'mailto:helpabrotherout.319@gmail.com', g319.text.slice(0, 300));
+    check('on a phone, the 319 page doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '18-319');
+    await pg.click('.grant a >> nth=0');
+    await pg.waitForSelector('.shed-info h2');
+    const picked319 = await pg.textContent('.shed-info');
+    check('…its link opens that watershed, which lists its 319 grants and links back', /319 grants here/.test(picked319) && /Help A Brother Out Foundation|The Montgomery Zoo, Faulkner University|Alabama State University/.test(picked319) &&
+      !!(await pg.$('.shed-info a[href="#/319"]')), picked319.slice(0, 300));
+    await pg.goto(SITE + '#/watersheds/031502010304');
+    await pg.waitForSelector('.shed-info h2');
+    check('…and a watershed without one doesn\'t mention them', !/319 grants here/.test(await pg.textContent('.shed-info')), null);
+    check('the 319 page: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
     // Dark mode (your Dec 9 note): a pinned item's bubble on the map, dark with light words, not light on light.
     ({ pg, ctx, errs } = await open(b, true));
     await pg.emulateMedia({ colorScheme: 'dark' });

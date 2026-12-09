@@ -554,6 +554,8 @@
     var head = el('section', 'card');
     head.appendChild(el('h1', null, 'Montgomery Area Watersheds'));
     head.appendChild(el('p', 'muted', 'A watershed is the land that drains to one creek or river. Find a place to see which watershed it\'s in, and where its water goes, or tap the map.'));
+    var g319 = el('a', 'link-319', '319 grants in our watersheds →'); g319.href = '#/319';
+    head.appendChild(g319);
     var find = el('form', 'find'), q = el('input'), go = button('Search', '', function () {});
     find.noValidate = true; go.type = 'submit';
     q.placeholder = 'An address or a zip code'; q.setAttribute('aria-label', 'An address or a zip code'); q.maxLength = 120;
@@ -708,6 +710,12 @@
     on.appendChild(el('strong', null, 'Then on to: '));
     on.appendChild(document.createTextNode(a.on.join(' → ') + ' → the Gulf.'));
     box.appendChild(on);
+    if (GRANTS[p.huc12]) {   // its 319 grants (|S9-P26), with the page about them
+      box.appendChild(el('h3', null, '319 grants here'));
+      box.appendChild(el('p', 'flow', GRANTS[p.huc12].join(', ') + '.'));
+      var more319 = el('a', null, '319 grants in our watersheds'); more319.href = '#/319';
+      var line319 = el('p', 'flow'); line319.appendChild(more319); box.appendChild(line319);
+    }
     box.appendChild(el('h3', null, 'Agenda items here'));
     if (!ex.pins) { box.appendChild(el('p', 'muted', 'Loading the agenda items…')); return; }
     if (ex.pinsErr) { box.appendChild(el('p', 'err', ex.pinsErr.message || 'The agenda items didn\'t load.')); return; }
@@ -730,6 +738,67 @@
         }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
       });
     }).then(function (c) { pickAt(c.latitude, c.longitude, 'You are here'); }, function () {});
+  }
+
+  /* ── 319 grants in our watersheds (|S9-P26): a page of its own, open to anyone. The three watersheds with
+     ADEM 319 grants at work, and the organizations carrying them out, named in full (your Dec 9 answers). ── */
+  var GRANTS = {
+    '031502010104': ['The Montgomery Zoo', 'Faulkner University'],
+    '031502010105': ['Help A Brother Out Foundation'],
+    '031502010310': ['Alabama State University']
+  };
+  var map319 = null;
+  function draw319() {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The watersheds'); back.href = '#/watersheds';
+    v.appendChild(back);
+    var head = el('section', 'card');
+    head.appendChild(el('h1', null, '319 grants in our watersheds'));
+    head.appendChild(el('p', null, 'Section 319 of the federal Clean Water Act pays for work that keeps polluted runoff out of our creeks and rivers: the soil, litter, fertilizer and oil that rain washes off land and streets. In Alabama, these grants are awarded by the Alabama Department of Environmental Management (ADEM).'));
+    head.appendChild(el('p', null, 'Three of the watersheds around Montgomery have 319 grants at work, carried out by four organizations. A coalition is forming around them.'));
+    v.appendChild(head);
+    var mc = el('section', 'card'), box = el('div', 'map map-319');
+    box.id = 'map-319';
+    mc.appendChild(box);
+    var say = el('p', 'muted', 'Loading the map…');
+    mc.appendChild(say);
+    v.appendChild(mc);
+    var cards = el('div');
+    v.appendChild(cards);
+    var foot = el('section', 'card'), mail = el('a', null, 'helpabrotherout.319@gmail.com');
+    mail.href = 'mailto:helpabrotherout.319@gmail.com';
+    var line = el('p', null, 'Interested? Email ');
+    line.appendChild(mail); line.appendChild(document.createTextNode('.'));
+    foot.appendChild(line);
+    v.appendChild(foot);
+    Promise.all([loadLeaflet(), window.MCEWSheds.load()]).then(function (got) {
+      var L = got[0];
+      if (!box.isConnected) return;
+      if (map319) { try { map319.remove(); } catch (e) { /* its page is gone already */ } }
+      map319 = L.map(box, { zoomControl: true });
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map319);
+      var group = L.featureGroup().addTo(map319);
+      Object.keys(GRANTS).forEach(function (code) {
+        var f = window.MCEWSheds.byCode(code);
+        if (!f) return;
+        var shape = L.geoJSON(f, { style: function () { return { color: '#047857', weight: 3, fillColor: '#047857', fillOpacity: 0.25 }; } }).addTo(group);
+        shape.bindTooltip(f.properties.name, { sticky: true });
+        shape.on('click', function () { location.hash = '#/watersheds/' + code; });
+        var a = window.MCEWSheds.about(f), c = el('section', 'card grant');
+        c.appendChild(el('h2', null, f.properties.name));
+        c.appendChild(el('p', 'muted', 'Part of ' + a.larger[0] + ', in ' + a.larger[1] + '.'));
+        c.appendChild(el('p', 'grant-label', '319 grants carried out by:'));
+        var ul = el('ul', 'grant-list');
+        GRANTS[code].forEach(function (n) { ul.appendChild(el('li', null, n)); });
+        c.appendChild(ul);
+        var go = el('a', null, 'See it on the watersheds map'); go.href = '#/watersheds/' + code;
+        c.appendChild(go);
+        cards.appendChild(c);
+      });
+      map319.fitBounds(group.getBounds(), { padding: [10, 10] });
+      say.textContent = 'Tap one to see it on the watersheds map.';
+    }, function (err) { say.className = 'err'; say.textContent = err.message || 'The map didn\'t load. Try again.'; });
   }
 
   /* ── Documents (|S9-P25): for members. A document shows in any number of places (agenda items, watersheds,
@@ -1190,6 +1259,7 @@
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
     var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
     if (/^#\/documents\/?$/.test(location.hash)) drawLibrary();
+    else if (/^#\/319\/?$/.test(location.hash)) draw319();
     else if (ws) drawSheds(ws[1] || '');
     else if (ev) drawEvent(ev[1], ev[2] || '');
     else if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]), focus);

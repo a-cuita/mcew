@@ -200,3 +200,9 @@ a.btn { text-decoration: none; display: inline-block; }
 .lib-tools input, .lib-tools select { width: 100%; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .lib-count { margin: 0 0 4px; }
 .over-20 { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+/* 319 grants in our watersheds (|S9-P26). */
+.link-319 { display: inline-block; margin-top: 6px; font-weight: 600; }
+.map-319 { height: min(42vh, 300px); }
+.grant h2 { overflow-wrap: anywhere; }
+.grant-label { margin: 8px 0 2px; font-weight: 600; }
+.grant-list { margin: 0 0 8px; padding-left: 20px; }
