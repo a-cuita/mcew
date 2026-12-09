@@ -766,19 +766,19 @@
   // Comments are for members (|S9-P25): signed out, the count shows, and opening it asks you to sign in.
   // The backend refuses them too, so nothing here is what keeps them private.
   function loadThread(box, key, tb) {
-    if (!state.token) { drawWall(box, key, tb); return; }
+    if (!state.token) { drawWall(box); return; }
     box.textContent = '';
     box.appendChild(el('p', 'muted', 'Loading the comments…'));
     api('thread', { item: key }).then(function (d) {
       if (d.me && !state.me) { state.me = d.me; drawWho(); }
       drawThread(box, key, d, tb);
-    }, function (err) { if (err.code === 'signed-out') drawWall(box, key, tb); else failed(box, err); });
+    }, function (err) { if (err.code === 'signed-out') drawWall(box); else failed(box, err); });
   }
-  function drawWall(box, key, tb) {
+  // Words only (your Dec 9 note): the Sign in at the top right is the way in, and signing in there opens them.
+  function drawWall(box) {
     box.textContent = '';
     var w = el('div', 'wall');
     w.appendChild(el('p', null, 'Sign in to read the comments and join the conversation.'));
-    w.appendChild(button('Sign in', 'primary', function () { openSignIn(function () { drawWho(); loadThread(box, key, tb); }); }));
     box.appendChild(w);
   }
   function drawThread(box, key, d, tb) {

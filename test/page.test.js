@@ -432,7 +432,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.goto(link);
     await pg.waitForSelector(it7 + ' .wall');
     check('a report link signed out: the sign-in prompt where the comment would be', !(await pg.$('.comment')), null);
-    await pg.click(it7 + ' .wall .btn');
+    check('…words only: no button in it, the Sign in at the top right is the way in (your Dec 9 note)', !(await pg.$(it7 + ' .wall .btn')) && (await pg.textContent('#who .btn')) === 'Sign in', null);
+    await pg.click('#who .btn');
     await pg.fill('#si-email', 'ana@example.org'); await pg.click('#si-go');
     await pg.waitForSelector('#si-code-row:not([hidden])');
     await pg.fill('#si-code', g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1]); await pg.click('#si-go');
