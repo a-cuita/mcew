@@ -27,6 +27,8 @@ g.__tracker('TRK', [H,
   ['Board of Adjustment', '2026-12-17', 3, 'BD-2026-070', '1401 North Decatur Street', 'An administrative review of use classification.', '', '', ''],
   ['Board of Adjustment', '2026-12-17', 4, 'BD-2026-071', '1401 North Decatur Street', 'A special exception for a Class E use.', '', '', '']]);
 g.setup();
+g.LOCAL.DOCS_FOLDER_ID = 'ROOT';   // MCEW Documents, in the stand-in's Drive (|S9-P25)
+g.DriveApp.__folder('ROOT', 'MCEW Documents');
 
 async function open(b, connected, opt = {}) {
   const ctx = await b.newContext(Object.assign({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, timezoneId: 'America/Chicago' },
@@ -440,6 +442,113 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('.comment.flash');
     check('…signed in: the comments, with the reported one lit up', /The trucks would pass the school\./.test(await pg.textContent('.comment.flash')) && /Ana A\./.test(await pg.textContent('#who')), await pg.textContent('#who'));
     check('the report link: no page errors', errs.length === 0, errs);
+    await ctx.close();
+
+    // Documents (|S9-P25): nothing for visitors; a member shares; an admin approves, adds a big file by hand, and places.
+    let later = NOW;   // the stand-in's clock moves on 16 minutes a sign-in, past the limit of 3 codes in 15 minutes
+    const signIn = async (pg, email) => {
+      g.__clock(later += 16 * 6e4);
+      await pg.click('#who .btn');
+      await pg.fill('#si-email', email); await pg.click('#si-go');
+      await pg.waitForSelector('#si-code-row:not([hidden])');
+      await pg.fill('#si-code', g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1]); await pg.click('#si-go');
+      await pg.waitForSelector('#signin', { state: 'hidden' });
+    };
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .talk');
+    check('a visitor: no 📄 on an agenda item', !(await pg.$('.docs-btn')), null);
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('.grid .chip');
+    check('…no Documents library at the foot of the calendar', !(await pg.$('.docs-chip')), null);
+    await pg.goto(SITE + '#/watersheds/031502010104'); await pg.waitForSelector('.shed-info .mrow');
+    check('…and no Documents under a watershed', !/Documents/.test(await pg.textContent('.shed-info')), await pg.textContent('.shed-info'));
+    await pg.goto(SITE + '#/documents'); await pg.waitForSelector('.card h1');
+    check('…the Library\'s own address says to sign in, and shows nothing', /Sign in to see the documents\./.test(await pg.textContent('#view')) && !(await pg.$('.doc')), await pg.textContent('#view'));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('.grid .chip');
+    check('a member: Documents library at the foot of the calendar, beside the watersheds', (await pg.$$eval('.explore a', as => as.map(a => a.textContent).join('|'))) === 'Explore Montgomery Area Watersheds|Documents library', null);
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .docs-btn');
+    check('…📄 on each agenda item, named Documents for a screen reader', (await pg.textContent(it7 + ' .docs-btn')) === '📄' && (await pg.getAttribute(it7 + ' .docs-btn', 'aria-label')) === 'Documents', await pg.textContent(it7 + ' .docs-btn'));
+    await pg.click(it7 + ' .docs-btn');
+    await pg.waitForSelector(it7 + ' .docs .btn');
+    check('…none yet, and Add a document', /No documents here yet\./.test(await pg.textContent(it7 + ' .docs')), await pg.textContent(it7 + ' .docs'));
+    await pg.click(it7 + ' .docs .btn >> text=Add a document');
+    await pg.waitForSelector('#docsheet:not([hidden])');
+    await pg.waitForFunction(() => document.getElementById('doc-shed').options.length > 30);
+    check('the sheet: the file, the 20 MB line, and the item as its first place', (await pg.textContent('#doc-limit')) === '20 MB limit. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.' &&
+      (await pg.textContent('#doc-places')).startsWith('CC Tue, Dec 1 · Item 7') && await pg.isVisible('#doc-file'), await pg.textContent('#doc-places'));
+    await pg.setInputFiles('#doc-file', { name: 'huge.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(21 * 1024 * 1024, 1) });
+    await pg.click('#doc-go');
+    check('over 20 MB: refused before it\'s sent, saying where to send it', /over 20 MB\. For a larger file, email it/.test(await pg.textContent('#doc-err')), await pg.textContent('#doc-err'));
+    await pg.setInputFiles('#doc-file', { name: 'Truck route.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a truck route') });
+    check('…choosing another file clears that', (await pg.textContent('#doc-err')) === '', await pg.textContent('#doc-err'));
+    await pg.fill('#doc-title', 'The truck route');
+    await pg.selectOption('#doc-shed', '031502010310');
+    await pg.fill('#doc-item-q', 'warehouse');
+    await pg.waitForSelector('#doc-item-results .btn');
+    await pg.click('#doc-item-results .btn');
+    const placesNow = await pg.$$eval('#doc-places .place', ps => ps.map(p => p.firstChild.textContent.trim()));
+    check('…more places: a watershed from the list, an agenda item by search', placesNow.join(' | ') === 'CC Tue, Dec 1 · Item 7 | Caney Branch-Catoma Creek watershed | PC Thu, Dec 10 · Item 1', placesNow);
+    await shot(pg, '14-doc-sheet');
+    check('on a phone, the sheet doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await pg.click('#doc-go');
+    await pg.waitForSelector('#docsheet', { state: 'hidden' });
+    await pg.waitForSelector(it7 + ' .doc');
+    check('Share: "Shared. An admin will look at it before others see it.", and it shows to her as waiting', (await pg.textContent('#toast')) === 'Shared. An admin will look at it before others see it.' &&
+      /Waiting for an admin to approve it: only you and the admins can see it\./.test(await pg.textContent(it7 + ' .doc')), await pg.textContent(it7 + ' .doc'));
+    check('…the admins got an email', g.__mail[g.__mail.length - 1].subject === 'MCEW: a document is waiting for approval', null);
+    check('a member: no errors', errs.length === 0, errs);
+    await ctx.close();
+
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'owner@example.org');
+    await pg.goto(SITE + '#/documents');
+    await pg.waitForSelector('.doc.waiting');
+    check('the Library, for an admin: one waiting for approval, and the steps for a file over 20 MB', /Waiting for approval \(1\)/.test(await pg.textContent('#view')) &&
+      (await pg.$$eval('.steps li', ls => ls.map(l => l.textContent)))[0] === 'In Google Drive, put it in MCEW Documents › Waiting for approval.', await pg.textContent('#view'));
+    await pg.click('.doc.waiting .btn >> text=Approve…');
+    await pg.waitForSelector('#docsheet:not([hidden])');
+    await pg.check('#doc-library');
+    await pg.click('#doc-approve');
+    await pg.waitForSelector('#docsheet', { state: 'hidden' });
+    await pg.waitForFunction(() => !document.querySelector('.doc.waiting'));
+    const libText = await pg.textContent('#view');
+    check('Approve, with the Library added: "Approved: members can see it now.", listed with its four places', (await pg.textContent('#toast')) === 'Approved: members can see it now.' &&
+      /The truck route/.test(libText) && /CC Tue, Dec 1 · Item 7/.test(libText) && /Caney Branch-Catoma Creek watershed/.test(libText) && /PC Thu, Dec 10 · Item 1/.test(libText) && /The Library/.test(libText), libText);
+    const wf = Object.values(g.DriveApp.__folders).find(f => f.name === 'Waiting for approval');
+    wf.createFile(g.Utilities.newBlob([1, 2, 3], 'application/pdf', 'Galbraith Mill WMP.pdf'));
+    await pg.reload();
+    await pg.waitForSelector('.doc .btn >> text=Add');
+    await pg.click('.doc .btn >> text=Add');
+    await pg.waitForSelector('#docsheet:not([hidden])');
+    await pg.waitForFunction(() => document.getElementById('doc-shed').options.length > 30);
+    await pg.fill('#doc-title', 'Galbraith Mill Watershed Management Plan');
+    await pg.selectOption('#doc-shed', '031502010104');
+    await pg.click('#doc-go');
+    await pg.waitForSelector('#docsheet', { state: 'hidden' });
+    await pg.waitForFunction(() => /Galbraith Mill Watershed Management Plan/.test(document.getElementById('view').textContent));
+    check('a file put in Drive by hand: Add, a place, Add and approve: "Added and approved."', (await pg.textContent('#toast')) === 'Added and approved.' && /None\./.test(await pg.textContent('#view')), await pg.textContent('#toast'));
+    await shot(pg, '15-library-admin');
+    check('on a phone, the Library doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    check('an admin: no errors', errs.length === 0, errs);
+    await ctx.close();
+
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .docs-btn');
+    check('a member: item 7 counts two documents, its own and its watershed\'s', (await pg.textContent(it7 + ' .docs-btn')) === '📄 2', await pg.textContent(it7 + ' .docs-btn'));
+    await pg.click(it7 + ' .docs-btn');
+    await pg.waitForSelector(it7 + ' .doc a');
+    const rows7 = await pg.$$eval(it7 + ' .doc', ds => ds.map(d => d.innerText.replace(/\s+/g, ' ')));
+    check('…the watershed\'s plan says where it\'s from; each opens from its link', rows7.some(t => /Galbraith Mill Watershed Management Plan .*From its watershed, Galbraith Mill Creek-Coosa River/.test(t)) && rows7.some(t => /^The truck route/.test(t)) &&
+      (await pg.$$eval(it7 + ' .doc a', as => as.every(a => a.href.startsWith('https://drive.google.com/file/d/') && a.target === '_blank'))), rows7);
+    await shot(pg, '16-item-docs');
+    await pg.goto(SITE + '#/watersheds/031502010104');
+    await pg.waitForSelector('.shed-info .docs .doc');
+    check('…and under the watershed on the map page, its Documents', /Galbraith Mill Watershed Management Plan/.test(await pg.textContent('.shed-info .docs')), await pg.textContent('.shed-info .docs'));
+    check('a member, after: no errors', errs.length === 0, errs);
     await ctx.close();
 
     // Use my location (|Q1052 (a)): asked only on the press, and it stays on the phone.

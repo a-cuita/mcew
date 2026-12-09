@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its nine tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places', said);
+check('setup makes the community Sheet with its ten tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -235,6 +235,68 @@ check('?p=preview: the page, titled, with the phone\'s viewport', pg.html === '<
 fs.unlinkSync(PV);
 if (had) fs.renameSync(PV + '.away', PV);
 check('without ?p=preview, doGet answers as before', JSON.parse(g.doGet({ parameter: {} }).s).data.name === 'MCEW Public' && JSON.parse(g.doGet().s).data.name === 'MCEW Public', null);
+// Documents (|S9-P25): members only; a member shares, an admin approves and says where each shows.
+g.LOCAL.DOCS_FOLDER_ID = 'ROOT';
+g.DriveApp.__folder('ROOT', 'MCEW Documents');
+const B64 = s => Buffer.from(s).toString('base64'), files = g.DriveApp.__files, folderOf = id => g.DriveApp.__folders[files[id].parent].name;
+api('askCode', { email: 'bee@example.org' });
+const bee = api('verify', { email: 'bee@example.org', code: code(), name: 'Bee B.' }).data.token;
+const shed7 = g.shedOf_(32.3611, -86.254), sheds = g.SHEDS;
+check('item 7\'s approved pin is in a watershed the backend knows: ' + (sheds[shed7] || {}).n, /^\d{12}$/.test(shed7), shed7);
+const out1 = api('docs', { place: 'item:' + pk }), up0 = api('uploadDoc', { places: ['item:' + pk], name: 'a.pdf', data: B64('x') });
+check('signed out, documents: refused, and nothing can be shared', out1.code === 'signed-out' && up0.code === 'signed-out', [out1, up0]);
+const mOut = api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === pk), mIn = api('meeting', { token: bee, body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === pk);
+check('signed out, an agenda item says nothing about documents; signed in, how many (none yet)', !('docs' in mOut) && mIn.docs === 0, [Object.keys(mOut), mIn.docs]);
+const mailsBefore = g.__mail.length;
+const u1 = api('uploadDoc', { token: ana, places: ['item:' + pk], name: 'Truck route.pdf', type: 'application/pdf', title: '  The truck route  ', note: 'From the hearing.', data: B64('%PDF-1.4 truck route') });
+const d1 = u1.data && u1.data.doc;
+check('a member shares a PDF on item 7: waiting for approval, private, in Waiting for approval', d1 && d1.state === 'Waiting' && d1.title === 'The truck route' && d1.url === '' &&
+  folderOf(Object.keys(files).pop()) === 'Waiting for approval' && files[Object.keys(files).pop()].sharing === 'PRIVATE', u1);
+const dmail = g.__mail[g.__mail.length - 1];
+check('…and the admins are emailed, with what it is, where it would show, and the Library\'s link', g.__mail.length === mailsBefore + 1 && dmail.subject === 'MCEW: a document is waiting for approval' && dmail.to === 'owner@example.org' &&
+  /^Ana A\. shared a document on MCEW\./.test(dmail.body) && /Title: The truck route/.test(dmail.body) && /Where it would show: City Council, 2026-12-01, item 7/.test(dmail.body) && dmail.body.includes('https://example.org/mcew/#/documents'), dmail.body);
+const seenBy = t => api('docs', { token: t, place: 'item:' + pk }).data.docs;
+check('waiting: only its sharer and the admins see it; the admin with its link', seenBy(bee).length === 0 && seenBy(ana).length === 1 && seenBy(ana)[0].mine && seenBy(A)[0].url.startsWith('https://drive.google.com/file/d/'), [seenBy(bee), seenBy(ana)]);
+check('a program can\'t be shared', /can't be shared here/.test(api('uploadDoc', { token: ana, places: ['library'], name: 'setup.exe', data: B64('MZ') }).error), null);
+const big = api('uploadDoc', { token: ana, places: ['library'], name: 'big.pdf', data: 'A'.repeat(Math.ceil(20 * 1024 * 1024 / 3) * 4 + 12) });
+check('over 20 MB: refused, saying where to send it', /over 20 MB\. For a larger file, email it, or a link to it, to helpabrotherout\.319@gmail\.com, and an admin will add it\./.test(big.error), big.error);
+check('a place the site doesn\'t know, or none: refused', /isn't one the site knows/.test(api('uploadDoc', { token: ana, places: ['shed:000000000000'], name: 'a.pdf', data: B64('x') }).error) &&
+  /Say where it shows/.test(api('uploadDoc', { token: ana, places: [], name: 'a.pdf', data: B64('x') }).error) && /isn't one the site knows/.test(api('uploadDoc', { token: ana, places: ['item:2026-12-01|City Council|99'], name: 'a.pdf', data: B64('x') }).error), null);
+check('a member can\'t approve or place one', /Only an admin/.test(api('placeDoc', { token: ana, id: d1.id, approve: true }).error), null);
+const p1 = api('placeDoc', { token: A, id: d1.id, places: ['item:' + pk, 'shed:' + shed7, 'library'], approve: true }).data.doc;
+const f1 = Object.values(files).find(f => f.name === 'Truck route.pdf');
+check('an admin approves it, in three places: Shared, its link open to whoever has it', p1.state === 'Approved' && p1.places.join() === 'item:' + pk + ',shed:' + shed7 + ',library' &&
+  folderOf(f1.id) === 'Shared' && f1.sharing === 'ANYONE_WITH_LINK/VIEW', [p1, f1.sharing]);
+check('…now any member sees it on item 7, on its watershed, and in the Library', seenBy(bee).length === 1 && api('docs', { token: bee, place: 'shed:' + shed7 }).data.docs.length === 1 &&
+  api('docs', { token: bee, place: 'library' }).data.docs.length === 1 && seenBy(bee)[0].url.startsWith('https://drive.google.com/file/d/'), seenBy(bee));
+const w1 = api('uploadDoc', { token: A, places: ['shed:' + shed7], name: 'Watershed plan.pdf', type: 'application/pdf', data: B64('%PDF plan') }).data.doc;
+check('an admin\'s own document is approved as it\'s shared', w1.state === 'Approved', w1);
+const on7 = seenBy(bee), viaShed = on7.find(d => d.id === w1.id);
+check('a watershed\'s document shows on the agenda items pinned in it, saying so', on7.length === 2 && viaShed && viaShed.via === sheds[shed7].n &&
+  api('docs', { token: bee, place: 'item:' + pk }).data.shed.code === shed7, on7);
+check('…and item 7 counts both; item 3, with no pin, none', api('meeting', { token: bee, body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === pk).docs === 2 &&
+  api('meeting', { token: bee, body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === '2026-12-01|City Council|3').docs === 0, null);
+const mine = api('uploadDoc', { token: bee, places: ['library'], name: 'Notes.txt', type: 'text/plain', data: B64('notes') }).data.doc;
+check('a member can\'t remove someone else\'s, or an approved one', /Only an admin/.test(api('removeDoc', { token: bee, id: d1.id }).error), null);
+check('…but takes back their own while it waits: into Removed', api('removeDoc', { token: bee, id: mine.id }).data.removed && folderOf(Object.values(files).find(f => f.name === 'Notes.txt').id) === 'Removed', null);
+api('removeDoc', { token: A, id: d1.id });
+check('an admin removes one: into Removed, its link closed, gone from the site, and not deleted', folderOf(f1.id) === 'Removed' && f1.sharing === 'PRIVATE/NONE' && seenBy(bee).length === 1 &&
+  api('placeDoc', { token: A, id: d1.id, title: 'x' }).error === 'That document isn\'t on the site now.' && !!files[f1.id], f1.sharing);
+// Over 20 MB: an admin puts the file in Waiting for approval by hand, and adds it from the Library.
+const waiting = Object.values(g.DriveApp.__folders).find(f => f.name === 'Waiting for approval');
+const handFile = waiting.createFile(g.Utilities.newBlob([1, 2, 3], 'application/pdf', 'Caney Branch WMP.pdf'));
+const lib = t => api('docs', { token: t, place: 'all' }).data;
+check('the Library, for an admin: the file put in by hand, as not on the site yet; a member doesn\'t get that list', lib(A).strays.length === 1 && lib(A).strays[0].name === 'Caney Branch WMP.pdf' && !('strays' in lib(bee)), lib(A).strays);
+check('a member can\'t add one from Drive', /Only an admin/.test(api('addFromDrive', { token: bee, fileId: handFile.getId(), places: ['library'] }).error), null);
+const hf = api('addFromDrive', { token: A, fileId: handFile.getId(), title: 'Caney Branch Watershed Management Plan', places: ['shed:031502010310'] }).data.doc;
+check('an admin adds it: approved, in Shared, its link open, and no longer listed as not on the site', hf.state === 'Approved' && hf.title === 'Caney Branch Watershed Management Plan' && folderOf(handFile.getId()) === 'Shared' &&
+  files[handFile.getId()].sharing === 'ANYONE_WITH_LINK/VIEW' && lib(A).strays.length === 0 && api('docs', { token: bee, place: 'shed:031502010310' }).data.docs.length === 1, hf);
+check('a file that\'s on the site already can\'t be added again', /isn't in Waiting for approval/.test(api('addFromDrive', { token: A, fileId: handFile.getId(), places: ['library'] }).error), null);
+check('the three folders, inside MCEW Documents', Object.values(g.DriveApp.__folders).filter(f => f.parent === 'ROOT').map(f => f.name).sort().join(', ') === 'Removed, Shared, Waiting for approval', null);
+const its = api('items', { token: bee }).data.items;
+check('the agenda items to choose from, newest first; signed out, refused', its[0].date >= its[its.length - 1].date && its.some(i => i.key === pk) && api('items', {}).code === 'signed-out', its.map(i => i.date));
+for (let i = 0; i < 9; i++) api('uploadDoc', { token: bee, places: ['library'], name: 'n' + i + '.txt', data: B64('n') });
+check('the 11th document in an hour from one member: refused', /10 documents this hour/.test(api('uploadDoc', { token: bee, places: ['library'], name: 'n.txt', data: B64('n') }).error), null);
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);
@@ -245,7 +307,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 9, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 10, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

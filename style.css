@@ -157,3 +157,27 @@ a.btn { text-decoration: none; display: inline-block; }
 /* Comments, for members (|S9-P25): what someone signed out sees on opening 💬. */
 .wall { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
 .wall p { margin: 0; }
+/* Documents (|S9-P25): for members. */
+.bar-end { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+.docs { margin-top: 8px; }
+.doc { border-top: 1px solid var(--line); padding: 8px 0; }
+.doc:first-child { border-top: 0; }
+.doc-title { font-weight: 700; overflow-wrap: anywhere; }
+.doc-meta, .doc-via, .doc-note, .doc-wait { margin: 2px 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.doc-via { color: var(--pc); }
+.doc-note { white-space: pre-wrap; }
+.doc-wait { color: #92400e; font-weight: 600; }
+.doc.waiting { background: #fffbeb; border-radius: 8px; padding: 8px; }
+@media (prefers-color-scheme: dark) { .doc.waiting { background: #2e2a17; } .doc-wait { color: #fbbf24; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.place { display: inline-flex; align-items: center; gap: 2px; font-size: 0.85rem; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; background: var(--bg); overflow-wrap: anywhere; }
+.chips .place:not(:has(button)) { padding-right: 10px; }
+.places-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.places-box .label { font-weight: 600; margin: 0 0 4px; }
+.sheet label.check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.sheet label.check input { width: auto; margin: 0; }
+.docs-chip { margin-left: 8px; background: var(--cc-bg); color: var(--cc); }
+.explore { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.explore .docs-chip { margin-left: 0; }
+.steps { margin: 2px 0 6px; padding-left: 22px; }
+.steps li { margin: 2px 0; }

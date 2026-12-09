@@ -61,6 +61,25 @@ function load({ now = Date.now(), local = {} } = {}) {
       mail.push({ who, raw: mime, from: word(h('From')), to: h('To'), subject: word(h('Subject')), body: Buffer.from(rest.join('').replace(/\s+/g, ''), 'base64').toString('utf8') });
     } } } },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ s, setMimeType() { return this; } }) },
+    // DriveApp, for documents (|S9-P25): folders and files in memory, each file in one folder, with its sharing.
+    DriveApp: (() => {
+      const files = {}, folders = {}; let n = 0;
+      const iter = list => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
+      const folder = (id, name) => {
+        const f = { id, name, getId: () => id, getName: () => name,
+          getFoldersByName: nm => iter(Object.values(folders).filter(x => x.parent === id && x.name === nm)),
+          createFolder: nm => { const k = folder('F' + (++n), nm); k.parent = id; return k; },
+          createFile: blob => { const fid = 'X' + (++n); const file = { id: fid, name: blob.getName(), type: blob.getContentType(), bytes: blob.getBytes(), parent: id, sharing: 'PRIVATE', created: new Date(clock),
+              getId: () => fid, getName: () => file.name, getMimeType: () => file.type, getSize: () => file.bytes.length, getDateCreated: () => file.created,
+              moveTo: to => { file.parent = to.getId(); return file; }, setSharing: (a, p) => { file.sharing = a + '/' + p; return file; } };
+            files[fid] = file; return file; },
+          getFiles: () => iter(Object.values(files).filter(x => x.parent === id)) };
+        folders[id] = f; return f;
+      };
+      return { __files: files, __folders: folders, __folder: folder, Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', PRIVATE: 'PRIVATE' }, Permission: { VIEW: 'VIEW', NONE: 'NONE' },
+        getFolderById: id => { if (!folders[id]) throw new Error('No folder ' + id); return folders[id]; },
+        getFileById: id => { if (!files[id]) throw new Error('No file ' + id); return files[id]; } };
+    })(),
     // HtmlService, for the preview (|S9-P22): a file of the backend's folder, or an error as Apps Script gives.
     HtmlService: { createHtmlOutputFromFile: n => {
       const f = path.join(__dirname, '..', 'backend', n + '.html');
@@ -79,6 +98,8 @@ function load({ now = Date.now(), local = {} } = {}) {
       computeDigest: (alg, s) => [...crypto.createHash('sha256').update(String(s), 'utf8').digest()].map(b => (b > 127 ? b - 256 : b)),
       getUuid: () => crypto.randomUUID(),
       base64Encode: (t) => Buffer.from(String(t), 'utf8').toString('base64'),
+      base64Decode: (t) => [...Buffer.from(String(t), 'base64')].map(b => (b > 127 ? b - 256 : b)),
+      newBlob: (bytes, type, name) => ({ getBytes: () => bytes, getContentType: () => type, getName: () => name }),
       base64EncodeWebSafe: (t) => Buffer.from(String(t), 'utf8').toString('base64url'),
       formatDate: (d, tz, fmt) => {
         const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })

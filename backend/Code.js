@@ -25,14 +25,21 @@ var TAB = {
   // Calendar entries an admin adds (|S9-P16): a City meeting before its agenda is in, or another event.
   events: { name: 'Events', head: ['Event ID', 'Kind', 'Date', 'Time', 'Title', 'Place', 'Link', 'Note', 'By', 'Created', 'Updated'] },
   // Where an agenda item is (|S9-P17): the pin an admin places, public only once Approved, and a suggestion from its address.
-  places: { name: 'Places', head: ['Item', 'Lat', 'Lng', 'State', 'By', 'At', 'Suggested lat', 'Suggested lng', 'Suggested from'] }
+  places: { name: 'Places', head: ['Item', 'Lat', 'Lng', 'State', 'By', 'At', 'Suggested lat', 'Suggested lng', 'Suggested from'] },
+  // Documents (|S9-P25): the catalog. A file lives in one folder; its Places say where it shows, one a line:
+  // item:<an agenda item's key>, shed:<a watershed's HUC-12>, or library. Changing them moves no file.
+  documents: { name: 'Documents', head: ['Doc ID', 'Title', 'Note', 'Places', 'State', 'File ID', 'File name', 'Type', 'Size', 'By', 'At', 'Approved by', 'Approved at'] }
 };
+// The three folders inside MCEW Documents (LOCAL.DOCS_FOLDER_ID), made by the site the first time it needs each.
+var DOC_FOLDERS = { waiting: 'Waiting for approval', shared: 'Shared', removed: 'Removed' };
+// What can be shared: documents and pictures, never programs.
+var DOC_TYPES = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|jpe?g|png|gif|webp|heic)$/i;
 // Montgomery, roughly: where a suggestion is looked for (south-west and north-east corners).
 var CITY_BOUNDS = { s: 32.20, w: -86.55, n: 32.55, e: -86.05 };
 var EVENT = 'Event';   // an entry's Kind when it isn't one of the three bodies
 var REACTIONS = ['👍', '❤️', '‼️'];
 var LIMITS = { commentsAnHour: 10, codesPerQuarterHour: 3, codeMinutes: 15, codeTries: 5, textMax: 2000, nameMax: 40, sessionDays: 180,
-  reportsAnHour: 5, invitesPerSend: 20, invitesADay: 50, noteMax: 500 };
+  reportsAnHour: 5, invitesPerSend: 20, invitesADay: 50, noteMax: 500, docBytes: 20 * 1024 * 1024, docsAnHour: 10, titleMax: 150, placesMax: 40 };
 // Each body's part of a meeting's address on the page (#/m/2026-12-10/planning-commission).
 var SLUGS = { 'City Council': 'city-council', 'Planning Commission': 'planning-commission', 'Board of Adjustment': 'board-of-adjustment' };
 
@@ -91,7 +98,13 @@ var ACTIONS = {
   removeEvent: removeEvent_,
   place: place_,
   savePlace: savePlace_,
-  pins: pins_
+  pins: pins_,
+  items: items_,
+  docs: docs_,
+  uploadDoc: uploadDoc_,
+  placeDoc: placeDoc_,
+  removeDoc: removeDoc_,
+  addFromDrive: addFromDrive_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -391,9 +404,13 @@ function meeting_(req) {
   var pins = {};
   rows_(TAB.places).forEach(function (p) { if (p.State === 'Approved' || (admin && p.State === 'Draft')) pins[p.Item] = p.State; });
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
+  // Signed in, each item says how many documents it has, its watershed's included (|S9-P25); signed out, nothing.
+  var docCount = me ? docCounter_() : null;
   return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
-    return Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
+    var out = Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
       reactions: tally_(reactions, 'i:' + it.key, me), pin: pins[it.key] || '' });
+    if (docCount) out.docs = docCount(it.key);
+    return out;
   }) };
 }
 function isHidden_(c) { return c.Hidden === true || c.Hidden === 'TRUE'; }
@@ -637,4 +654,202 @@ function savePlace_(req) {
     else append_(TAB.places, Object.assign({ Item: it.key, 'Suggested lat': '', 'Suggested lng': '', 'Suggested from': '' }, vals));
   });
   return place_(req);
+}
+
+/* ── Documents (|S9-P25): for members only; a member shares, an admin approves and says where each shows ── */
+
+// The watershed a place is in, from USGS's outlines (Sheds.js), or ''.
+function shedOf_(lat, lng) {
+  var inside = function (ring) {
+    var c = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var a = ring[i], b = ring[j];
+      if ((a[1] > lat) !== (b[1] > lat) && lng < (b[0] - a[0]) * (lat - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+  };
+  for (var code in SHEDS) {
+    var ps = SHEDS[code].p;
+    for (var k = 0; k < ps.length; k++) {
+      if (!inside(ps[k][0])) continue;
+      var hole = false;
+      for (var h = 1; h < ps[k].length; h++) if (inside(ps[k][h])) hole = true;
+      if (!hole) return code;
+    }
+  }
+  return '';
+}
+// Each agenda item's watershed, from its approved pin.
+function itemSheds_() {
+  var out = {};
+  rows_(TAB.places).forEach(function (p) {
+    var lat = num_(p.Lat), lng = num_(p.Lng);
+    if (p.State === 'Approved' && lat !== null && lng !== null) out[p.Item] = shedOf_(lat, lng);
+  });
+  return out;
+}
+function placesOf_(v) { return String(v || '').split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+// Where a document shows, checked: an agenda item on the docket, one of the 37 watersheds, or the Library.
+function checkPlaces_(list) {
+  var keys = {}, out = [];
+  docket_().forEach(function (it) { keys[it.key] = true; });
+  (Array.isArray(list) ? list : []).forEach(function (x) {
+    var p = String(x || '').trim();
+    if (!p || out.indexOf(p) !== -1) return;
+    if (p === 'library' || (/^shed:\d{12}$/.test(p) && SHEDS[p.slice(5)]) || (/^item:/.test(p) && keys[p.slice(5)])) out.push(p);
+    else throw new Error('One of its places isn\'t one the site knows: ' + p.slice(0, 60));
+  });
+  if (!out.length) throw new Error('Say where it shows: an agenda item, a watershed, or the Library.');
+  if (out.length > LIMITS.placesMax) throw new Error('That\'s more than ' + LIMITS.placesMax + ' places.');
+  return out;
+}
+function docFolder_(which) {
+  var id = String(local_().DOCS_FOLDER_ID || '').trim();
+  if (!id) throw new Error('Documents aren\'t set up yet.');
+  var root = DriveApp.getFolderById(id), name = DOC_FOLDERS[which], it = root.getFoldersByName(name);
+  return it.hasNext() ? it.next() : root.createFolder(name);
+}
+function docRow_(id) { return rows_(TAB.documents).filter(function (d) { return d['Doc ID'] === id; })[0] || null; }
+function docOut_(d, me, names, via) {
+  var approved = d.State === 'Approved', admin = me.Role === 'Admin';
+  return { id: d['Doc ID'], title: String(d.Title), note: String(d.Note || ''), places: placesOf_(d.Places), state: String(d.State),
+    name: String(d['File name']), type: String(d.Type), size: Number(d.Size) || 0, by: names[d.By] || 'Someone', at: ms_(d.At),
+    mine: d.By === me['Account ID'], via: via || '',
+    url: approved || admin ? 'https://drive.google.com/file/d/' + d['File ID'] + '/view' : '' };
+}
+function names_() { var n = {}; rows_(TAB.accounts).forEach(function (a) { n[a['Account ID']] = a.Name; }); return n; }
+// How many approved documents each item has, its watershed's included: for meeting_, signed in.
+function docCounter_() {
+  var docs = rows_(TAB.documents).filter(function (d) { return d.State === 'Approved'; }), sheds = null;
+  return function (key) {
+    sheds = sheds || itemSheds_();
+    var shed = sheds[key] ? 'shed:' + sheds[key] : '';
+    return docs.filter(function (d) { var ps = placesOf_(d.Places); return ps.indexOf('item:' + key) !== -1 || (shed && ps.indexOf(shed) !== -1); }).length;
+  };
+}
+// The agenda items, for choosing where a document shows: newest first.
+function items_(req) {
+  accountOf_(req.token, true);
+  return { items: docket_().map(function (it) {
+    return { key: it.key, date: it.date, body: it.body, item: it.item, caseId: it.caseId, subject: String(it.subject || '').slice(0, 120) };
+  }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); }) };
+}
+// The documents for a place (item:…, shed:…, library), or all of them (all). Approved ones for any member; one
+// waiting for approval only to its sharer and to admins. An item's list takes in its watershed's documents.
+// For all, an admin also gets the files sitting in Waiting for approval that aren't on the site yet.
+function docs_(req) {
+  var me = accountOf_(req.token, true), admin = me.Role === 'Admin', place = String(req.place || 'all'), names = names_();
+  var rows = rows_(TAB.documents).filter(function (d) { return d.State === 'Approved' || (d.State === 'Waiting' && (admin || d.By === me['Account ID'])); });
+  var shed = '';
+  if (/^item:/.test(place)) { var s = itemSheds_()[place.slice(5)]; shed = s ? 'shed:' + s : ''; }
+  var out = [];
+  rows.forEach(function (d) {
+    var ps = placesOf_(d.Places);
+    if (place === 'all' || ps.indexOf(place) !== -1) out.push(docOut_(d, me, names, ''));
+    else if (shed && ps.indexOf(shed) !== -1) out.push(docOut_(d, me, names, SHEDS[shed.slice(5)].n));
+  });
+  out.sort(function (a, b) { return b.at - a.at; });
+  var res = { docs: out, place: place, shed: shed ? { code: shed.slice(5), name: SHEDS[shed.slice(5)].n } : null };
+  if (admin && place === 'all') res.strays = strays_();
+  return res;
+}
+// Files in Waiting for approval that aren't in the catalog: an admin put them there by hand (over 20 MB).
+function strays_() {
+  if (!String(local_().DOCS_FOLDER_ID || '').trim()) return [];
+  var known = {}, out = [], files = docFolder_('waiting').getFiles();
+  rows_(TAB.documents).forEach(function (d) { known[d['File ID']] = true; });
+  while (files.hasNext()) {
+    var f = files.next();
+    if (!known[f.getId()]) out.push({ fileId: f.getId(), name: f.getName(), type: f.getMimeType(), size: f.getSize(), at: ms_(f.getDateCreated()) });
+  }
+  return out;
+}
+// A member shares a file: into Waiting for approval, and the admins are told. An admin's own is approved at once.
+function uploadDoc_(req) {
+  var me = accountOf_(req.token, true), admin = me.Role === 'Admin';
+  var name = clean_(req.name, 200).replace(/[\\/]/g, '-'), title = clean_(req.title, LIMITS.titleMax) || name, note = clean_(req.note, LIMITS.noteMax);
+  if (!name || !DOC_TYPES.test(name)) throw new Error('That kind of file can\'t be shared here: PDFs, Word, Excel, PowerPoint, text and pictures can.');
+  var places = checkPlaces_(req.places);
+  var data = String(req.data || '');
+  if (!data) throw new Error('Choose a file first.');
+  if (data.length > Math.ceil(LIMITS.docBytes / 3) * 4 + 8) throw new Error('That file is over 20 MB. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.');
+  var bytes = Utilities.base64Decode(data);
+  if (bytes.length > LIMITS.docBytes) throw new Error('That file is over 20 MB. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.');
+  return withLock_(function () {
+    var hour = rows_(TAB.documents).filter(function (d) { return d.By === me['Account ID'] && Date.now() - ms_(d.At) < 36e5; });
+    if (!admin && hour.length >= LIMITS.docsAnHour) throw new Error('That\'s ' + LIMITS.docsAnHour + ' documents this hour. Try again later.');
+    var file = docFolder_('waiting').createFile(Utilities.newBlob(bytes, String(req.type || 'application/octet-stream'), name));
+    var row = { 'Doc ID': 'D' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Title: title, Note: note, Places: places.join('\n'), State: 'Waiting',
+      'File ID': file.getId(), 'File name': name, Type: file.getMimeType(), Size: bytes.length, By: me['Account ID'], At: new Date(), 'Approved by': '', 'Approved at': '' };
+    append_(TAB.documents, row);
+    if (admin) approveDoc_(docRow_(row['Doc ID']), me);
+    else tellAdminsDoc_(me, row);
+    return { doc: docOut_(docRow_(row['Doc ID']), me, names_(), '') };
+  });
+}
+// Approved: into Shared, and its link opens for whoever has it (your answer 2 (a), Dec 9): only members see the link.
+function approveDoc_(d, me) {
+  var file = DriveApp.getFileById(d['File ID']);
+  file.moveTo(docFolder_('shared'));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  set_(TAB.documents, d._row, 'State', 'Approved');
+  set_(TAB.documents, d._row, 'Approved by', me['Account ID']);
+  set_(TAB.documents, d._row, 'Approved at', new Date());
+}
+// An admin changes a document's title, note or places, and can approve it.
+function placeDoc_(req) {
+  var me = adminOf_(req, 'change a document');
+  return withLock_(function () {
+    var d = docRow_(String(req.id || ''));
+    if (!d || d.State === 'Removed') throw new Error('That document isn\'t on the site now.');
+    if (req.places !== undefined) set_(TAB.documents, d._row, 'Places', checkPlaces_(req.places).join('\n'));
+    if (req.title !== undefined) set_(TAB.documents, d._row, 'Title', clean_(req.title, LIMITS.titleMax) || String(d['File name']));
+    if (req.note !== undefined) set_(TAB.documents, d._row, 'Note', clean_(req.note, LIMITS.noteMax));
+    if (req.approve === true && d.State === 'Waiting') approveDoc_(docRow_(d['Doc ID']), me);
+    return { doc: docOut_(docRow_(d['Doc ID']), me, names_(), '') };
+  });
+}
+// Removed: into Removed, its link closed. Nothing is deleted. An admin, or its sharer while it waits.
+function removeDoc_(req) {
+  var me = accountOf_(req.token, true);
+  return withLock_(function () {
+    var d = docRow_(String(req.id || ''));
+    if (!d || d.State === 'Removed') throw new Error('That document isn\'t on the site now.');
+    if (me.Role !== 'Admin' && !(d.By === me['Account ID'] && d.State === 'Waiting')) throw new Error('Only an admin can remove a document.');
+    var file = DriveApp.getFileById(d['File ID']);
+    file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+    file.moveTo(docFolder_('removed'));
+    set_(TAB.documents, d._row, 'State', 'Removed');
+    return { removed: true };
+  });
+}
+// An admin adds a file put in Waiting for approval by hand (over 20 MB), approved as it's added.
+function addFromDrive_(req) {
+  var me = adminOf_(req, 'add a document');
+  return withLock_(function () {
+    var fileId = String(req.fileId || ''), stray = strays_().filter(function (f) { return f.fileId === fileId; })[0];
+    if (!stray) throw new Error('That file isn\'t in Waiting for approval, or it\'s on the site already.');
+    var places = checkPlaces_(req.places), file = DriveApp.getFileById(fileId);
+    var row = { 'Doc ID': 'D' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Title: clean_(req.title, LIMITS.titleMax) || stray.name, Note: clean_(req.note, LIMITS.noteMax),
+      Places: places.join('\n'), State: 'Waiting', 'File ID': fileId, 'File name': stray.name, Type: file.getMimeType(), Size: file.getSize(), By: me['Account ID'], At: new Date(),
+      'Approved by': '', 'Approved at': '' };
+    append_(TAB.documents, row);
+    approveDoc_(docRow_(row['Doc ID']), me);
+    return { doc: docOut_(docRow_(row['Doc ID']), me, names_(), '') };
+  });
+}
+// The admins hear of a document waiting for approval, with a link to the Library, where it's approved.
+function tellAdminsDoc_(by, row) {
+  var labels = { library: 'the Library' }, docket = {};
+  docket_().forEach(function (it) { docket[it.key] = it; });
+  var where = placesOf_(row.Places).map(function (p) {
+    if (labels[p]) return labels[p];
+    if (/^shed:/.test(p)) return 'the ' + SHEDS[p.slice(5)].n + ' watershed';
+    var it = docket[p.slice(5)] || {};
+    return (it.body || '') + ', ' + (it.date || '') + ', item ' + (it.item || '');
+  }).join('; ');
+  var body = by.Name + ' shared a document on MCEW. It waits for an admin to approve it before anyone else sees it.\n\n' +
+    'Title: ' + row.Title + '\nFile: ' + row['File name'] + ' (' + Math.round(row.Size / 1024) + ' KB)\nWhere it would show: ' + where + '\n' +
+    (row.Note ? 'Note: ' + row.Note + '\n' : '') + '\nApprove it, or remove it, in the Library: ' + (local_().SITE_URL || '') + '#/documents\n';
+  adminEmails_().forEach(function (e) { mail_(e, 'MCEW: a document is waiting for approval', body); });
 }

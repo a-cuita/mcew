@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCEW · Montgomery Civic & Enviro Watch</title>
 <meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <header class="top">
@@ -102,11 +102,38 @@
   </div>
 </div>
 
+<!-- Sharing a document (|S9-P25), or, for an admin, changing where one shows, approving it, adding one from Drive. -->
+<div class="scrim" id="docsheet" hidden>
+  <form class="sheet wide" id="doc-form" novalidate>
+    <div class="sheet-head"><h2 id="doc-head">Add a document</h2><button class="x" id="doc-close" type="button" aria-label="Close" title="Close">×</button></div>
+    <p class="muted" id="doc-say"></p>
+    <label id="doc-file-row">The file<input id="doc-file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.jpg,.jpeg,.png,.gif,.webp,.heic"></label>
+    <p class="hint" id="doc-limit">20 MB limit. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.</p>
+    <label>Title<input id="doc-title" maxlength="150" placeholder="What it is, in a few words"></label>
+    <label>A note (optional)<textarea id="doc-note" rows="2" maxlength="500"></textarea></label>
+    <div class="places-box">
+      <p class="label">Where it shows</p>
+      <div class="chips" id="doc-places"></div>
+      <label>Add a watershed<select id="doc-shed"><option value="">Choose a watershed…</option></select></label>
+      <label>Add an agenda item<input id="doc-item-q" placeholder="Search by item, case or words" autocomplete="off"></label>
+      <ul class="results" id="doc-item-results"></ul>
+      <label class="check"><input id="doc-library" type="checkbox"> The Library</label>
+    </div>
+    <p class="err" id="doc-err" role="alert"></p>
+    <div class="row">
+      <button class="btn primary" id="doc-go" type="submit">Share</button>
+      <button class="btn primary" id="doc-approve" type="button" hidden>Approve</button>
+      <button class="btn danger" id="doc-remove" type="button" hidden>Remove</button>
+      <button class="btn" id="doc-cancel" type="button">Cancel</button>
+    </div>
+  </form>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <footer class="foot">MCEW is a community project. Agenda items come from the City of Montgomery's published agendas.</footer>
 <script src="config.js?v=4"></script>
 <script src="sheds.js?v=1"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

@@ -151,6 +151,7 @@
     if (!$('invite').hidden) closeInvite();
     if (!$('entry').hidden) closeEntry();
     if (!$('mapsheet').hidden) closeMap();
+    if (!$('docsheet').hidden) closeDocSheet();
   });
 
   /* ── Inviting people, for an admin ── */
@@ -196,7 +197,9 @@
     // At the foot of the page, on its own (|S9-U21): the watershed explorer.
     var foot = el('div', 'explore'), go = el('a', 'chip-link', 'Explore Montgomery Area Watersheds');
     go.href = '#/watersheds';
-    foot.appendChild(go); v.appendChild(foot);
+    foot.appendChild(go);
+    if (state.token) { var lib = el('a', 'chip-link docs-chip', 'Documents library'); lib.href = '#/documents'; foot.appendChild(lib); }
+    v.appendChild(foot);
     cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
     var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
     got.then(function (ms) {
@@ -323,7 +326,19 @@
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
     if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
-    talk(c, it.key, it.reactions, it.comments);
+    var end = talk(c, it.key, it.reactions, it.comments);
+    // Documents (|S9-P25): for members only. Signed out, the item says nothing about them.
+    if (typeof it.docs === 'number') {
+      var panel = el('div', 'docs'), place = 'item:' + it.key;
+      panel.hidden = true;
+      var db = button(docsLabel(it.docs), 'small docs-btn', function () {
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) loadDocs(panel, place, function (d) { db.textContent = docsLabel(d.docs.filter(function (x) { return x.state === 'Approved'; }).length); });
+      });
+      db.title = 'Documents'; db.setAttribute('aria-label', 'Documents');
+      end.insertBefore(db, end.firstChild);
+      c.insertBefore(panel, c.querySelector('.thread'));
+    }
     return c;
   }
   // Reactions and 💬 under an agenda item or an event, and its comments when open.
@@ -337,10 +352,13 @@
       state.open[key] = !state.open[key];
       if (state.open[key]) loadThread(thread, key, tb); else thread.textContent = '';
     });
-    bar.appendChild(tb);
+    var end = el('div', 'bar-end');
+    end.appendChild(tb);
+    bar.appendChild(end);
     c.appendChild(bar);
     c.appendChild(thread);
     if (state.open[key]) loadThread(thread, key, tb);
+    return end;
   }
 
   /* ── Another event, on its own page (|S9-P16) ── */
@@ -690,6 +708,12 @@
     var here = ex.pins.filter(function (x) { var g = window.MCEWSheds.at(x.lat, x.lng); return g && g.properties.huc12 === p.huc12; });
     if (!here.length) box.appendChild(el('p', 'muted', 'None yet: no agenda item in this watershed has a public pin.'));
     here.forEach(function (x) { box.appendChild(pinRow(x, BODIES[x.body] || EV)); });
+    if (state.token) {   // its documents, for members only (|S9-P25)
+      box.appendChild(el('h3', null, 'Documents'));
+      var dbox = el('div', 'docs');
+      box.appendChild(dbox);
+      loadDocs(dbox, 'shed:' + p.huc12);
+    }
   }
   function locate(b) {
     if (!navigator.geolocation) { toast('This browser can\'t share its location. Search an address instead.', true); return; }
@@ -701,6 +725,232 @@
         }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
       });
     }).then(function (c) { pickAt(c.latitude, c.longitude, 'You are here'); }, function () {});
+  }
+
+  /* ── Documents (|S9-P25): for members. A document shows in any number of places (agenda items, watersheds,
+     the Library), and a watershed's documents show on every item pinned in it. A member shares one; an admin
+     approves it, and can change where it shows at any time. ── */
+  var docMeta = { items: null, sheds: null };
+  // The agenda items and watershed names, for labels and for choosing places: fetched once a visit.
+  function loadDocMeta() {
+    var items = docMeta.items ? Promise.resolve(docMeta.items) : api('items').then(function (d) { docMeta.items = {}; d.items.forEach(function (x) { docMeta.items[x.key] = x; }); docMeta.list = d.items; return docMeta.items; });
+    var sheds = docMeta.sheds ? Promise.resolve(docMeta.sheds) : window.MCEWSheds.load().then(function (d) {
+      docMeta.sheds = {}; d.features.forEach(function (f) { docMeta.sheds[f.properties.huc12] = f.properties.name; }); return docMeta.sheds; });
+    return Promise.all([items, sheds]);
+  }
+  function placeLabel(p) {
+    if (p === 'library') return 'The Library';
+    if (/^shed:/.test(p)) return ((docMeta.sheds || {})[p.slice(5)] || 'A watershed') + ' watershed';
+    var it = (docMeta.items || {})[p.slice(5)], k = p.slice(5).split('|');
+    var b = BODIES[it ? it.body : k[1]];
+    return (b ? b.abbr : (k[1] || '')) + ' ' + shortDay(it ? it.date : k[0]) + ' · Item ' + (it ? it.item || it.caseId : k.slice(2).join('|'));
+  }
+  function docsLabel(n) { return '📄' + (n ? ' ' + n : ''); }   // short, so the item's buttons stay on one line
+  function sizeOf(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function kindOf(name) { var m = /\.([A-Za-z0-9]+)$/.exec(name || ''); return m ? m[1].toUpperCase() : 'File'; }
+  // A place's documents: loaded, listed, with Add a document under them.
+  function loadDocs(box, place, after) {
+    box.textContent = '';
+    box.appendChild(el('p', 'muted', 'Loading the documents…'));
+    Promise.all([api('docs', { place: place }), loadDocMeta()]).then(function (got) {
+      drawDocs(box, place, got[0]);
+      if (after) after(got[0]);
+    }, function (err) { failed(box, err); });
+  }
+  function drawDocs(box, place, d) {
+    box.textContent = '';
+    if (!d.docs.length) box.appendChild(el('p', 'muted', 'No documents here yet.'));
+    d.docs.forEach(function (x) { box.appendChild(docRow(x, function () { loadDocs(box, place); })); });
+    var row = el('div', 'row');
+    row.appendChild(button('Add a document', 'small', function () { openDocSheet({ mode: 'share', places: [place] }, function () { loadDocs(box, place); }); }));
+    box.appendChild(row);
+  }
+  function docRow(x, redraw) {
+    var admin = !!(state.me && state.me.admin), r = el('div', 'doc' + (x.state === 'Waiting' ? ' waiting' : ''));
+    var t = x.url ? el('a', 'doc-title', x.title) : el('span', 'doc-title', x.title);
+    if (x.url) { t.href = x.url; t.target = '_blank'; t.rel = 'noopener'; }
+    r.appendChild(t);
+    r.appendChild(el('p', 'muted doc-meta', [kindOf(x.name), sizeOf(x.size), 'shared by ' + x.by, shortDay(new Date(x.at).toISOString().slice(0, 10))].join(' · ')));
+    if (x.via) r.appendChild(el('p', 'doc-via', 'From its watershed, ' + x.via));
+    if (x.note) r.appendChild(el('p', 'doc-note', x.note));
+    if (x.state === 'Waiting') r.appendChild(el('p', 'doc-wait', x.mine && !admin ? 'Waiting for an admin to approve it: only you and the admins can see it.' : 'Waiting for approval'));
+    if (admin || (x.mine && x.state === 'Waiting')) {
+      var acts = el('div', 'c-acts');
+      if (admin) acts.appendChild(button(x.state === 'Waiting' ? 'Approve…' : 'Places', 'small link', function () { openDocSheet({ mode: 'edit', doc: x }, redraw); }));
+      var rm = button(admin ? 'Remove' : 'Take back', 'small link', function () {
+        if (!confirm(admin ? 'Remove this document from the site? Its file moves to Removed in Drive; nothing is deleted.' : 'Take this document back?')) return;
+        act(rm, admin ? 'Removing…' : 'Taking back…', function () { return api('removeDoc', { id: x.id }); }, admin ? 'Removed from the site.' : 'Taken back.').then(redraw, function () {});
+      });
+      acts.appendChild(rm);
+      r.appendChild(acts);
+    }
+    return r;
+  }
+
+  // The sheet: share a document (mode share), change one (edit, an admin), or add a file put in Drive by hand (stray).
+  var ds = { mode: '', doc: null, stray: null, places: [], done: null };
+  function openDocSheet(o, done) {
+    ds.mode = o.mode; ds.doc = o.doc || null; ds.stray = o.stray || null; ds.done = done || null;
+    ds.places = (o.doc ? o.doc.places : o.places || []).slice();
+    var share = o.mode === 'share', admin = !!(state.me && state.me.admin);
+    $('doc-head').textContent = share ? 'Add a document' : o.mode === 'stray' ? 'Add it from Drive' : 'The document';
+    $('doc-say').textContent = share ? (admin ? 'As an admin, yours shows at once.' : 'An admin looks at it before others see it.') :
+      o.mode === 'stray' ? o.stray.name + ' (' + sizeOf(o.stray.size) + '), from Waiting for approval in Drive. Adding it approves it.' :
+      o.doc.name + ' · ' + sizeOf(o.doc.size) + ' · shared by ' + o.doc.by + (o.doc.state === 'Waiting' ? ' · waiting for approval' : '');
+    $('doc-file-row').hidden = !share; $('doc-limit').hidden = !share; $('doc-file').value = '';
+    $('doc-title').value = o.doc ? o.doc.title : o.stray ? o.stray.name.replace(/\.[A-Za-z0-9]+$/, '') : '';
+    $('doc-note').value = o.doc ? o.doc.note : '';
+    $('doc-go').textContent = share ? 'Share' : o.mode === 'stray' ? 'Add and approve' : 'Save';
+    $('doc-approve').hidden = !(o.mode === 'edit' && o.doc.state === 'Waiting');
+    $('doc-remove').hidden = o.mode !== 'edit';
+    $('doc-err').textContent = ''; $('doc-item-q').value = ''; $('doc-item-results').textContent = '';
+    $('docsheet').hidden = false;
+    loadDocMeta().then(function () {
+      var sel = $('doc-shed');
+      if (sel.options.length < 2) Object.keys(docMeta.sheds).sort(function (a, b) { return docMeta.sheds[a] < docMeta.sheds[b] ? -1 : 1; }).forEach(function (code) {
+        var op = document.createElement('option'); op.value = code; op.textContent = docMeta.sheds[code]; sel.appendChild(op);
+      });
+      drawPlaces();
+    }, function (err) { $('doc-err').textContent = err.message; });
+    drawPlaces();
+  }
+  function drawPlaces() {
+    var box = $('doc-places');
+    box.textContent = '';
+    if (!ds.places.length) box.appendChild(el('span', 'muted', 'Nowhere yet: add a place below.'));
+    ds.places.forEach(function (p) {
+      var chip = el('span', 'place');
+      chip.appendChild(document.createTextNode(placeLabel(p) + ' '));
+      var x = button('×', 'small link', function () { ds.places = ds.places.filter(function (q) { return q !== p; }); drawPlaces(); });
+      x.setAttribute('aria-label', 'Take off ' + placeLabel(p));
+      chip.appendChild(x);
+      box.appendChild(chip);
+    });
+    $('doc-library').checked = ds.places.indexOf('library') !== -1;
+  }
+  function addPlace(p) { if (p && ds.places.indexOf(p) === -1) { ds.places.push(p); drawPlaces(); } }
+  $('doc-file').addEventListener('change', function () { $('doc-err').textContent = ''; });
+  $('doc-shed').addEventListener('change', function () { if (this.value) addPlace('shed:' + this.value); this.value = ''; });
+  $('doc-library').addEventListener('change', function () {
+    if (this.checked) addPlace('library'); else { ds.places = ds.places.filter(function (q) { return q !== 'library'; }); drawPlaces(); }
+  });
+  $('doc-item-q').addEventListener('input', function () {
+    var q = this.value.trim().toLowerCase(), out = $('doc-item-results');
+    out.textContent = '';
+    if (q.length < 2 || !docMeta.list) return;
+    docMeta.list.filter(function (x) { return [x.body, x.date, 'item ' + x.item, x.caseId, x.subject].join(' ').toLowerCase().indexOf(q) !== -1; }).slice(0, 8).forEach(function (x) {
+      var li = el('li');
+      li.appendChild(button(placeLabel('item:' + x.key) + (x.subject ? ': ' + x.subject : ''), 'small link', function () { addPlace('item:' + x.key); $('doc-item-q').value = ''; out.textContent = ''; }));
+      out.appendChild(li);
+    });
+  });
+  function closeDocSheet() { $('docsheet').hidden = true; }
+  $('doc-close').addEventListener('click', closeDocSheet);
+  $('doc-cancel').addEventListener('click', closeDocSheet);
+  $('docsheet').addEventListener('click', function (e) { if (e.target === $('docsheet')) closeDocSheet(); });
+  function docDone(msg) { return function () { closeDocSheet(); if (ds.done) ds.done(); return msg; }; }
+  // The file, as text the backend can take: read on the phone, then sent with the rest.
+  function readFile(f) {
+    return new Promise(function (ok, no) {
+      var r = new FileReader();
+      r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, '')); };
+      r.onerror = function () { no(new Error('That file couldn\'t be read. Try again.')); };
+      r.readAsDataURL(f);
+    });
+  }
+  $('doc-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('doc-err').textContent = '';
+    var title = $('doc-title').value, note = $('doc-note').value;
+    if (ds.mode === 'share') {
+      var f = $('doc-file').files[0];
+      if (!f) { $('doc-err').textContent = 'Choose a file first.'; return; }
+      if (f.size > 20 * 1024 * 1024) { $('doc-err').textContent = 'That file is over 20 MB. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.'; return; }
+      act($('doc-go'), 'Sharing…', function () {
+        return readFile(f).then(function (data) { return api('uploadDoc', { name: f.name, type: f.type, title: title, note: note, places: ds.places, data: data }); });
+      }).then(function (d) { docDone('')(); toast(d.doc.state === 'Approved' ? 'Shared.' : 'Shared. An admin will look at it before others see it.'); }, function (err) { $('doc-err').textContent = err.message; });
+      return;
+    }
+    if (ds.mode === 'stray') {
+      act($('doc-go'), 'Adding…', function () { return api('addFromDrive', { fileId: ds.stray.fileId, title: title, note: note, places: ds.places }); }, docDone('Added and approved.'))
+        .then(null, function (err) { $('doc-err').textContent = err.message; });
+      return;
+    }
+    act($('doc-go'), 'Saving…', function () { return api('placeDoc', { id: ds.doc.id, title: title, note: note, places: ds.places }); }, docDone('Saved.'))
+      .then(null, function (err) { $('doc-err').textContent = err.message; });
+  });
+  $('doc-approve').addEventListener('click', function () {
+    $('doc-err').textContent = '';
+    act($('doc-approve'), 'Approving…', function () { return api('placeDoc', { id: ds.doc.id, title: $('doc-title').value, note: $('doc-note').value, places: ds.places, approve: true }); },
+      docDone('Approved: members can see it now.')).then(null, function (err) { $('doc-err').textContent = err.message; });
+  });
+  $('doc-remove').addEventListener('click', function () {
+    if (!confirm('Remove this document from the site? Its file moves to Removed in Drive; nothing is deleted.')) return;
+    act($('doc-remove'), 'Removing…', function () { return api('removeDoc', { id: ds.doc.id }); }, docDone('Removed from the site.')).then(null, function (err) { $('doc-err').textContent = err.message; });
+  });
+
+  // The Library, #/documents: every document, for members; for an admin, what waits, and what's in Drive by hand.
+  function drawLibrary() {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var head = el('section', 'card');
+    head.appendChild(el('h1', null, 'Documents'));
+    v.appendChild(head);
+    if (!state.token) { head.appendChild(el('p', 'muted', 'Sign in to see the documents.')); return; }
+    head.appendChild(el('p', 'muted', 'Shared by members, each shown with the agenda items and watersheds it belongs to.'));
+    var body = el('div');
+    body.appendChild(el('p', 'muted', 'Loading the documents…'));
+    v.appendChild(body);
+    Promise.all([api('docs', { place: 'all' }), loadDocMeta()]).then(function (got) {
+      var d = got[0], admin = !!(state.me && state.me.admin), redraw = function () { drawLibrary(); };
+      body.textContent = '';
+      var waiting = d.docs.filter(function (x) { return x.state === 'Waiting'; }), shown = d.docs.filter(function (x) { return x.state === 'Approved'; });
+      if (admin) {
+        var w = el('section', 'card');
+        w.appendChild(el('h2', null, 'Waiting for approval' + (waiting.length ? ' (' + waiting.length + ')' : '')));
+        if (!waiting.length) w.appendChild(el('p', 'muted', 'Nothing waiting.'));
+        waiting.forEach(function (x) { w.appendChild(libRow(x, redraw)); });
+        w.appendChild(el('h3', null, 'In Drive, not on the site yet'));
+        w.appendChild(el('p', 'hint', 'A file over 20 MB:'));
+        var steps = el('ol', 'hint steps');
+        ['In Google Drive, put it in MCEW Documents › Waiting for approval.', 'Reload this page: it shows here.', 'Press Add, give it a title and its places, and press Add and approve.']
+          .forEach(function (t) { steps.appendChild(el('li', null, t)); });
+        w.appendChild(steps);
+        if (!(d.strays || []).length) w.appendChild(el('p', 'muted', 'None.'));
+        (d.strays || []).forEach(function (f) {
+          var r = el('div', 'doc');
+          r.appendChild(el('span', 'doc-title', f.name));
+          r.appendChild(el('p', 'muted doc-meta', kindOf(f.name) + ' · ' + sizeOf(f.size)));
+          var acts = el('div', 'c-acts');
+          acts.appendChild(button('Add', 'small link', function () { openDocSheet({ mode: 'stray', stray: f, places: [] }, redraw); }));
+          r.appendChild(acts);
+          w.appendChild(r);
+        });
+        body.appendChild(w);
+      } else if (waiting.length) {
+        var mineBox = el('section', 'card');
+        mineBox.appendChild(el('h2', null, 'Yours, waiting for approval'));
+        waiting.forEach(function (x) { mineBox.appendChild(libRow(x, redraw)); });
+        body.appendChild(mineBox);
+      }
+      var all = el('section', 'card');
+      all.appendChild(el('h2', null, 'All documents'));
+      if (!shown.length) all.appendChild(el('p', 'muted', 'None yet.'));
+      shown.forEach(function (x) { all.appendChild(libRow(x, redraw)); });
+      var row = el('div', 'row');
+      row.appendChild(button('Add a document', 'small', function () { openDocSheet({ mode: 'share', places: ['library'] }, redraw); }));
+      all.appendChild(row);
+      body.appendChild(all);
+    }, function (err) { failed(body, err); });
+  }
+  // In the Library, a document with where it shows.
+  function libRow(x, redraw) {
+    var r = docRow(x, redraw), chips = el('div', 'chips');
+    x.places.forEach(function (p) { chips.appendChild(el('span', 'place', placeLabel(p))); });
+    r.insertBefore(chips, r.querySelector('.doc-meta').nextSibling);
+    return r;
   }
 
   /* ── Adding to the calendar, for an admin (|S9-P16) ── */
@@ -868,7 +1118,8 @@
     if (m && m[3]) { try { focus = { item: decodeURIComponent(m[3]), comment: m[4] || '' }; } catch (e) { focus = null; } }
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
     var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
-    if (ws) drawSheds(ws[1] || '');
+    if (/^#\/documents\/?$/.test(location.hash)) drawLibrary();
+    else if (ws) drawSheds(ws[1] || '');
     else if (ev) drawEvent(ev[1], ev[2] || '');
     else if (m && bodyBySlug(m[2])) drawMeeting(m[1], bodyBySlug(m[2]), focus);
     else drawCalendar();
