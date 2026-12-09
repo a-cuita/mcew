@@ -869,9 +869,10 @@
     if (admin || (x.mine && x.state === 'Waiting')) {
       var acts = el('div', 'c-acts');
       if (admin) acts.appendChild(button(x.state === 'Waiting' ? 'Approve…' : 'Places', 'small link', function () { openDocSheet({ mode: 'edit', doc: x }, redraw); }));
-      var rm = button(admin ? 'Remove' : 'Take back', 'small link', function () {
-        if (!confirm(admin ? 'Remove this document from the site? Its file moves to Removed in Drive; nothing is deleted.' : 'Take this document back?')) return;
-        act(rm, admin ? 'Removing…' : 'Taking back…', function () { return api('removeDoc', { id: x.id }); }, admin ? 'Removed from the site.' : 'Taken back.').then(redraw, function () {});
+      // Remove, for an admin and for a member's own while it waits (|S0-U21: plain, formal words on buttons).
+      var rm = button('Remove', 'small link', function () {
+        if (!confirm(admin ? 'Remove this document from the site? Its file moves to Removed in Drive; nothing is deleted.' : 'Remove this document?')) return;
+        act(rm, 'Removing…', function () { return api('removeDoc', { id: x.id }); }, admin ? 'Removed from the site.' : 'Removed.').then(redraw, function () {});
       });
       acts.appendChild(rm);
       body.appendChild(acts);

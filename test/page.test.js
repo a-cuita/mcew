@@ -500,6 +500,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Share: "Shared. An admin will look at it before others see it.", and it shows to her as waiting', (await pg.textContent('#toast')) === 'Shared. An admin will look at it before others see it.' &&
       /Waiting for an admin to approve it: only you and the admins can see it\./.test(await pg.textContent(it7 + ' .doc')), await pg.textContent(it7 + ' .doc'));
     check('…the admins got an email', g.__mail[g.__mail.length - 1].subject === 'MCEW: a document is waiting for approval', null);
+    check('…her one button on it, while it waits, says Remove (|S0-U21)', (await pg.$$eval(it7 + ' .doc .c-acts .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Remove',
+      await pg.$$eval(it7 + ' .doc .c-acts .btn', bs => bs.map(x => x.textContent)));
     check('a member: no errors', errs.length === 0, errs);
     await ctx.close();
 
