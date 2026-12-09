@@ -99,7 +99,7 @@ var ACTIONS = {
 // Makes the community Sheet (if there isn't one) and its tabs, and checks the tracker can be read.
 function setup() {
   var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('COMMUNITY_SHEET_ID');
+  var id = communityId_();
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('MCEW Public — community');
   if (!id) props.setProperty('COMMUNITY_SHEET_ID', ss.getId());
   Object.keys(TAB).forEach(function (k) { tab_(ss, TAB[k]); });
@@ -110,8 +110,10 @@ function setup() {
 
 /* ── Sheets ── */
 
+// The community Sheet: the one named in Local.js (the site running as HABO, |S9-P25), or the one setup() made.
+function communityId_() { return String(local_().COMMUNITY_SHEET_ID || '').trim() || PropertiesService.getScriptProperties().getProperty('COMMUNITY_SHEET_ID'); }
 function community_() {
-  var id = PropertiesService.getScriptProperties().getProperty('COMMUNITY_SHEET_ID');
+  var id = communityId_();
   if (!id) throw new Error('The site isn\'t set up yet.');
   return SpreadsheetApp.openById(id);
 }

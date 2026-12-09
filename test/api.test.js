@@ -238,6 +238,14 @@ check('without ?p=preview, doGet answers as before', JSON.parse(g.doGet({ parame
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);
+// The move to HABO (|S9-P25): a community Sheet named in Local.js is the one used, over setup()'s own.
+const moved = load({ now: NOW, local: { TRACKER_SHEET_ID: 'TRK', ADMIN_EMAILS: ['owner@example.org'], SITE_URL: 'https://example.org/mcew/' } });
+moved.__tracker('TRK', [H, row({ 'Meeting Body': 'City Council', 'Meeting Date': '2026-12-01', 'Item #': 7, 'Case / Docket ID': 'RZ-2026-015', 'Subject / Request Summary': 'x' })]);
+const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s copy)');
+moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
+const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
+check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 9, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;
