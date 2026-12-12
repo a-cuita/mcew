@@ -589,25 +589,27 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('a member, after: no errors', errs.length === 0, errs);
     await ctx.close();
 
-    // The Archivist (Dec 12, 2026): Record result on each item, for an archivist or an admin.
+    // The Archivist (Dec 12, 2026): Record result and Report live in ⋯ (your |C1350), and Reporting live, for members only.
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .talk');
-    check('a member: no Record result', !(await pg.$('.rec-row')), null);
+    check('a member: no Record result or Report live, and no Reporting live while there are no notes', !(await pg.$('.menu .btn >> text=Record result')) && !(await pg.$('.menu .btn >> text=Report live')) &&
+      !(await pg.isVisible(it7 + ' .live')), null);
     await ctx.close();
     const accounts = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Accounts.data;
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Archivist';
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
-    await pg.waitForSelector(it7 + ' .rec-row .btn');
-    check('Archivist in her Role cell: Record result on each item, and the tracker\'s outcome on item 7 as before', (await pg.$$('.rec-row')).length === 2 &&
-      (await pg.textContent(it7 + ' .rec-row .btn')) === 'Record result' && (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', await pg.textContent(it7 + ' .outcome'));
-    await pg.click(it7 + ' .rec-row .btn');
+    await pg.waitForSelector(it7 + ' .item-top .more');
+    const menuPick = async (label) => { await pg.click(it7 + ' .item-top .more'); await pg.click(it7 + ' .menu .btn >> text=' + label); };
+    check('Archivist in her Role cell: nothing new under the item\'s words; ⋯ holds Record result and Report live', !(await pg.$('.rec-row')) &&
+      (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))).endsWith('Record result|Report live') && (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', null);
+    await menuPick('Record result');
     await pg.waitForSelector('#resultsheet:not([hidden])');
-    check('the sheet: the item, the five results, and the vote', /^Item 7 · RZ-2026-015: /.test(await pg.textContent('#rs-item')) &&
-      (await pg.$$eval('#rs-results .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Approved|Denied|Held over|Withdrawn|No action' &&
+    check('the sheet: the item, the six results (Public hearing only its own), and the vote', /^Item 7 · RZ-2026-015: /.test(await pg.textContent('#rs-item')) &&
+      (await pg.$$eval('#rs-results .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Approved|Denied|Held over|Withdrawn|Public hearing only|No action' &&
       (await pg.$$eval('#rs-votes .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Unanimous|Counted|No vote' && (await pg.textContent('#rs-shows')) === 'Pick the result.', null);
     await pg.click('#rs-save');
     check('Save with no result: "Pick the result."', (await pg.textContent('#rs-err')) === 'Pick the result.', null);
@@ -621,30 +623,73 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('on a phone, the sheet doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await pg.click('#rs-save');
     await pg.waitForSelector('#resultsheet', { state: 'hidden' });
-    check('Save: "Result saved.", and the item shows it at once, in place of the tracker\'s', (await pg.textContent('#toast')) === 'Result saved.' &&
-      (await pg.textContent(it7 + ' .outcome')) === 'Denied · 4 for, 4 against, 1 abstaining' && (await pg.textContent(it7 + ' .rec-row .btn')) === 'Change result', await pg.textContent(it7 + ' .outcome'));
-    await pg.reload(); await pg.waitForSelector(it7 + ' .rec-row .btn');
+    check('Save: "Result saved.", the item shows it at once, and ⋯ says Change result', (await pg.textContent('#toast')) === 'Result saved.' &&
+      (await pg.textContent(it7 + ' .outcome')) === 'Denied · 4 for, 4 against, 1 abstaining' && (await pg.textContent(it7 + ' .menu .btn >> nth=-2')) === 'Change result', await pg.textContent(it7 + ' .outcome'));
+    await pg.reload(); await pg.waitForSelector(it7 + ' .item-top .more');
     check('…and after a reload, for everyone, with who recorded it', (await pg.textContent(it7 + ' .outcome')) === 'Denied · 4 for, 4 against, 1 abstaining' &&
       (await pg.getAttribute(it7 + ' .outcome', 'title')) === 'Recorded by Ana A.', null);
-    await pg.click(it7 + ' .rec-row .btn');
+    await menuPick('Change result');
     await pg.waitForSelector('#resultsheet:not([hidden])');
-    check('Change result: the sheet opens with it picked, and Clear result', (await pg.textContent('#rs-head')) === 'Change the result' && (await pg.inputValue('#rs-against')) === '4' &&
-      (await pg.getAttribute('#rs-votes .btn >> text=Counted', 'aria-pressed')) === 'true' && await pg.isVisible('#rs-clear'), null);
-    await pg.click('#rs-results .btn >> text=Approved');
-    await pg.click('#rs-votes .btn >> text=Unanimous');
-    check('…Approved, unanimous: the counts put away', (await pg.textContent('#rs-shows')) === 'Shows as: Approved · unanimous' && !(await pg.isVisible('#rs-counts')), null);
+    await pg.click('#rs-results .btn >> text=Public hearing only');
+    await pg.click('#rs-votes .btn >> text=No vote');
+    check('Public hearing only, no vote: "Shows as: Public hearing only"', (await pg.textContent('#rs-shows')) === 'Shows as: Public hearing only', await pg.textContent('#rs-shows'));
     await pg.click('#rs-save');
     await pg.waitForSelector('#resultsheet', { state: 'hidden' });
-    check('…saved: Approved · unanimous', (await pg.textContent(it7 + ' .outcome')) === 'Approved · unanimous', await pg.textContent(it7 + ' .outcome'));
-    await pg.click(it7 + ' .rec-row .btn');
+    check('…saved: the top line says Public hearing only', (await pg.textContent(it7 + ' .outcome')) === 'Public hearing only', await pg.textContent(it7 + ' .outcome'));
+    await menuPick('Change result');
     await pg.waitForSelector('#resultsheet:not([hidden])');
     pg.once('dialog', d => d.accept());
     await pg.click('#rs-clear');
     await pg.waitForSelector('#resultsheet', { state: 'hidden' });
-    check('Clear result: the tracker\'s outcome shows again', (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3' && (await pg.textContent(it7 + ' .rec-row .btn')) === 'Record result', await pg.textContent(it7 + ' .outcome'));
+    check('Clear result: the tracker\'s outcome shows again', (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', await pg.textContent(it7 + ' .outcome'));
+    // Reporting live.
+    await menuPick('Report live');
+    await pg.waitForSelector(it7 + ' .live textarea');
+    check('Report live: the Reporting live section opens, ready to type', (await pg.textContent(it7 + ' .live-head')) === 'Reporting live' &&
+      (await pg.evaluate(s => document.activeElement === document.querySelector(s + ' .live textarea'), it7)), [await pg.textContent(it7 + ' .live-head'), await pg.evaluate(() => document.activeElement.outerHTML.slice(0, 80))]);
+    await pg.fill(it7 + ' .live textarea', 'Concerns from the audience:\n- traffic on Fleming Road');
+    await pg.click(it7 + ' .live .btn >> text=Post');
+    await pg.waitForSelector(it7 + ' .live-note');
+    const meta = await pg.textContent(it7 + ' .live-meta');
+    // Its time, with the day too when it isn't the meeting's (the stand-in's clock is Dec 3; the meeting, Dec 1).
+    check('Post: the note, with its time and her name; the box stays open, empty, for the next', /^(Dec \d{1,2}, )?\d{1,2}:\d\d [AP]M · Ana A\.$/.test(meta) &&
+      (await pg.textContent(it7 + ' .live-text')) === 'Concerns from the audience:\n- traffic on Fleming Road' && (await pg.inputValue(it7 + ' .live textarea')) === '',
+      [meta, await pg.textContent(it7 + ' .live-text'), await pg.inputValue(it7 + ' .live textarea').catch(e => 'no box')]);
+    await pg.fill(it7 + ' .live textarea', 'Answer from the City: a traffic study comes first.');
+    await pg.click(it7 + ' .live .btn >> text=Post');
+    await pg.waitForFunction(s => document.querySelectorAll(s + ' .live-note').length === 2, it7);
+    const order = await pg.evaluate(s => { const c = document.querySelector(s), kids = [...c.children]; return { live: kids.indexOf(c.querySelector('.live')), subject: kids.indexOf(c.querySelector('.subject')), bar: kids.indexOf(c.querySelector('.bar')), docs: kids.indexOf(c.querySelector('.docs')), thread: kids.indexOf(c.querySelector('.thread')) }; }, it7);
+    check('between the item\'s words and its comments and documents', order.subject < order.live && order.live < order.bar && order.live < order.docs && order.live < order.thread, order);
+    const colours = await pg.evaluate(s => ({ live: getComputedStyle(document.querySelector(s + ' .live')).borderLeftColor, docs: getComputedStyle(document.querySelector(s + ' .docs')).borderLeftColor }), it7);
+    check('in a colour of its own, not the documents\' green', colours.live !== colours.docs && colours.live === 'rgb(185, 28, 28)', colours);
+    await shot(pg, '20-reporting-live');
+    check('on a phone, Reporting live doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await pg.click(it7 + ' .live .btn >> text=Cancel');
+    await pg.click(it7 + ' .live-note >> nth=0 >> .btn >> text=Change');
+    await pg.fill(it7 + ' .live-note textarea', 'Concerns from the audience: traffic on Fleming Road.');
+    g.__clock(later += 6e4);   // a minute on: changed
+    await pg.click(it7 + ' .live-note .btn >> text=Save');
+    await pg.waitForFunction(s => /changed$/.test(document.querySelector(s + ' .live-meta').textContent), it7);
+    check('Change: the new words, marked changed', (await pg.textContent(it7 + ' .live-text >> nth=0')) === 'Concerns from the audience: traffic on Fleming Road.', null);
+    pg.once('dialog', d => d.accept());
+    await pg.click(it7 + ' .live-note >> nth=1 >> .btn >> text=Remove');
+    await pg.waitForFunction(s => document.querySelectorAll(s + ' .live-note').length === 1, it7);
+    check('Remove: the note goes; Add a note is there for the next', (await pg.isVisible(it7 + ' .live .btn >> text=Add a note')), null);
     check('an archivist: no errors', errs.length === 0, errs);
     await ctx.close();
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .live-note');
+    check('a member reads Reporting live, with nothing to change or add', (await pg.textContent(it7 + ' .live-text')) === 'Concerns from the audience: traffic on Fleming Road.' &&
+      !(await pg.$(it7 + ' .live .btn')), null);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .talk');
+    check('signed out: no Reporting live at all', !(await pg.$(it7 + ' .live')) && !/Reporting live/.test(await pg.textContent(it7)), null);
+    await ctx.close();
 
     // 319 grants in our watersheds (|S9-P26): a page of its own, open to anyone; names in full.
     ({ pg, ctx, errs } = await open(b, true));

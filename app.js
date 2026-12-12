@@ -325,32 +325,38 @@
     showOutcome(oc, it);
     c.appendChild(top);
     // ⋯, with Map in it (|S9-P17): for everyone once a pin is approved; for an admin, always. Nothing up front.
-    if (it.pin === 'Approved' || isAdmin()) {
+    // For an archivist or an admin, Record result and Report live are in it too (your |C1350, Dec 12).
+    var recorder = canRecord() && !/^ev\|/.test(it.key);
+    var live = Array.isArray(it.live) ? liveBox(it) : null;
+    if (it.pin === 'Approved' || isAdmin() || recorder) {
       var menu = el('div', 'menu'); menu.hidden = true;
-      it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { menu.hidden = true; openMap(it); });
-      menu.appendChild(it.mapBtn);
+      if (it.pin === 'Approved' || isAdmin()) {
+        it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { menu.hidden = true; openMap(it); });
+        menu.appendChild(it.mapBtn);
+      }
+      if (recorder) {
+        var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
+          menu.hidden = true;
+          openResult(it, function (d) {
+            it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
+            showOutcome(oc, it);
+            rb.textContent = it.recorded ? 'Change result' : 'Record result';
+          });
+        });
+        menu.appendChild(rb);
+        if (live) menu.appendChild(button('Report live', 'small', function () { menu.hidden = true; live.compose(); }));
+      }
       var more = button('⋯', 'small more', function () { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); });
       more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false');
       top.appendChild(more);
       c.appendChild(menu);
     }
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
-    // Record result, for an archivist or an admin, in reach during the meeting.
-    if (canRecord() && !/^ev\|/.test(it.key)) {
-      var rec = el('div', 'row rec-row');
-      var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
-        openResult(it, function (d) {
-          it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
-          showOutcome(oc, it);
-          rb.textContent = it.recorded ? 'Change result' : 'Record result';
-        });
-      });
-      rec.appendChild(rb);
-      c.appendChild(rec);
-    }
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
     if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
+    // Reporting live (your Dec 12 answer): between the item's words and its comments and documents; members only.
+    if (live) c.appendChild(live.el);
     var end = talk(c, it.key, it.reactions, it.comments);
     // Documents (|S9-P25): for members only. Signed out, the item says nothing about them.
     if (typeof it.docs === 'number') {
@@ -1164,8 +1170,75 @@
     oc.title = it.recorded && it.recorded.by ? 'Recorded by ' + it.recorded.by : '';
   }
 
+  /* ── Reporting live (Dec 12, 2026): notes an archivist takes as the meeting happens ── */
+  // Its time in Montgomery; with the day too when it wasn't written on the meeting's day.
+  function liveWhen(ms, day) {
+    var d = new Date(ms), tz = 'America/Chicago';
+    var t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
+    return d.toLocaleDateString('en-CA', { timeZone: tz }) === day ? t : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz }) + ', ' + t;
+  }
+  // The section on an item: its notes, oldest first; for an archivist, Add a note, and Change and Remove on their own.
+  function liveBox(it) {
+    var box = el('section', 'live'), composing = false;
+    box.setAttribute('aria-label', 'Reporting live');
+    function draw(focus) {
+      box.textContent = '';
+      var notes = it.live || [], may = canRecord();
+      box.hidden = !notes.length && !(composing && may);
+      if (box.hidden) return;
+      var head = el('div', 'live-head');
+      head.appendChild(el('span', 'live-dot'));
+      head.appendChild(el('span', null, 'Reporting live'));
+      box.appendChild(head);
+      notes.forEach(function (n) {
+        var row = el('div', 'live-note');
+        row.appendChild(el('div', 'live-meta', liveWhen(n.at, it.date) + (n.by ? ' · ' + n.by : '') + (n.edited ? ' · changed' : '')));
+        var words = el('p', 'live-text', n.text);
+        row.appendChild(words);
+        if (n.mine && may) {
+          var acts = el('div', 'c-acts');
+          acts.appendChild(button('Change', 'small link', function () {
+            var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.value = n.text; ta.setAttribute('aria-label', 'Change the note');
+            var err = el('p', 'err'), row2 = el('div', 'row');
+            var save = button('Save', 'small primary', function () {
+              act(save, 'Saving…', function () { return api('editLive', { id: n.id, text: ta.value }); }, 'Note saved.').then(function (d) { it.live = d.live; draw(); }, function (e) { err.textContent = e.message; });
+            });
+            row2.appendChild(save); row2.appendChild(button('Cancel', 'small', function () { draw(); }));
+            row.replaceChild(ta, words); acts.replaceWith(row2); row.appendChild(err);
+            ta.focus();
+          }));
+          var rm = button('Remove', 'small link', function () {
+            if (!confirm('Remove this note?')) return;
+            act(rm, 'Removing…', function () { return api('removeLive', { id: n.id }); }, 'Note removed.').then(function (d) { it.live = d.live; draw(); }, function () {});
+          });
+          acts.appendChild(rm);
+          row.appendChild(acts);
+        }
+        box.appendChild(row);
+      });
+      if (!may) return;
+      if (!composing) { box.appendChild(button('Add a note', 'small', function () { composing = true; draw(true); })); return; }
+      var form = el('div', 'composer');
+      var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.placeholder = 'What\'s happening at the meeting'; ta.setAttribute('aria-label', 'A note from the meeting');
+      var err = el('p', 'err'), row = el('div', 'row');
+      var post = button('Post', 'small primary', function () {
+        err.textContent = '';
+        act(post, 'Posting…', function () { return api('addLive', { item: it.key, text: ta.value }); }, 'Note posted.').then(function (d) {
+          it.live = d.live; draw(true);   // the box stays open for the next note
+        }, function (e) { err.textContent = e.message; });
+      });
+      row.appendChild(post);
+      row.appendChild(button('Cancel', 'small', function () { composing = false; draw(); }));
+      form.appendChild(ta); form.appendChild(row); form.appendChild(err);
+      box.appendChild(form);
+      if (focus && box.isConnected) ta.focus();
+    }
+    draw();
+    return { el: box, compose: function () { composing = true; draw(true); box.scrollIntoView({ block: 'nearest' }); } };
+  }
+
   /* ── A meeting's result (Dec 12, 2026): picked in a few taps, during the meeting ── */
-  var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'No action'];
+  var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'Public hearing only', 'No action'];
   var VOTES = [['unanimous', 'Unanimous'], ['counted', 'Counted'], ['none', 'No vote']];
   var res = { it: null, done: null, result: '', vote: 'none' };
   function voteText(vote, f, ag, ab) {
@@ -1361,6 +1434,12 @@
   window.addEventListener('hashchange', route);
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
-  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); if (d.me && (d.me.admin || d.me.archivist)) route(); }, function () {});   // the real role: an admin's or archivist's page drawn again
+  // The real role: an admin's or archivist's page drawn again, unless the meeting's own answer already told it
+  // (drawing it twice threw away a note box opened in between, Dec 12).
+  if (state.token) api('me').then(function (d) {
+    var was = state.me;
+    state.me = d.me; if (!d.me) signedOut(); drawWho();
+    if (d.me && (d.me.admin || d.me.archivist) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist)) route();
+  }, function () {});
   route();
 })();

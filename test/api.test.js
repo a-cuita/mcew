@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its eleven tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results', said);
+check('setup makes the community Sheet with its twelve tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -316,13 +316,37 @@ rs = api('result', { token: adm.token, item: k7, result: 'Approved', unanimous: 
 check('changed to Approved, unanimous: one row for the item, the counts let go', rs.data.outcome === 'Approved' && rs.data.vote === 'unanimous' && m7().vote === 'unanimous' &&
   book.sheets.Results.data.length === 2 && book.sheets.Results.data[1][3] === '', [rs.data, book.sheets.Results.data]);
 check('no abstentions: not said', api('result', { token: ana, item: k7, result: 'Approved', for: 7, against: 2, abstaining: 0 }).data.vote === '7 for, 2 against', null);
-check('a result that isn\'t one of the five: "Pick the result."', api('result', { token: ana, item: k7, result: 'Tabled' }).error === 'Pick the result.', null);
+rs = api('result', { token: ana, item: k7, result: 'Public hearing only' });
+check('Public hearing only, a result of its own, with no vote: shows as just that', rs.ok && m7().outcome === 'Public hearing only' && m7().vote === '', [rs, m7()]);
+check('…No action and No vote still there for the edge cases', api('result', { token: ana, item: k7, result: 'No action' }).data.outcome === 'No action', null);
+check('a result that isn\'t one of the six: "Pick the result."', api('result', { token: ana, item: k7, result: 'Tabled' }).error === 'Pick the result.', null);
 check('a count that isn\'t a whole number, 0 to 50: refused', /The against count is a whole number, 0 to 50/.test(api('result', { token: ana, item: k7, result: 'Denied', against: '4.5' }).error), null);
 check('signed out: "Sign in first."', api('result', { item: k7, result: 'Denied' }).error === 'Sign in first.', null);
 rs = api('result', { token: ana, item: k7, clear: true });
 check('cleared: the tracker\'s own outcome shows again (Deferred · 6-3), and the row stays, emptied', rs.data.outcome === 'Deferred' && rs.data.vote === '6-3' && !rs.data.recorded &&
   m7().outcome === 'Deferred' && m7().vote === '6-3' && !m7().recorded && book.sheets.Results.data.length === 2 && book.sheets.Results.data[1][1] === '', [rs.data, m7()]);
+// Reporting live (Dec 12, 2026): an archivist's notes at the meeting, for members only.
+const k1 = '2026-12-01|City Council|3';
+let lv = api('addLive', { token: ana, item: k1, text: '  Concerns from the audience:\n- traffic on the road  ' });
+check('an archivist adds a note: kept as written (trimmed), with her name and its time', lv.ok && lv.data.live.length === 1 && lv.data.live[0].text === 'Concerns from the audience:\n- traffic on the road' &&
+  lv.data.live[0].by === 'Ana A.' && lv.data.live[0].mine === true && lv.data.live[0].at === g.Date.now(), lv);
+for (let i = 0; i < 12; i++) api('addLive', { token: ana, item: k1, text: 'Note ' + i });
+check('no hourly limit: 13 notes in a minute go in', api('meeting', { token: ana, body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === k1).live.length === 13, null);
+check('signed out, the meeting says nothing of the notes', !('live' in api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === k1)), null);
+check('an empty note: "Write something first."', api('addLive', { token: ana, item: k1, text: '  ' }).error === 'Write something first.', null);
+const nid = lv.data.live[0].id;
+g.__clock(NOW + 5 * 36e5 + 6e4);
+lv = api('editLive', { token: ana, id: nid, text: 'Concerns from the audience: traffic.' });
+check('its writer changes it: the new words, marked changed', lv.ok && lv.data.live[0].text === 'Concerns from the audience: traffic.' && lv.data.live[0].edited === true, lv.data && lv.data.live[0]);
 acct()[3] = 'Member';
+check('a member can\'t add a note, or change hers', api('addLive', { token: ana, item: k1, text: 'x' }).error === 'Only an archivist or an admin can report live.' &&
+  api('editLive', { token: ana, id: nid, text: 'x' }).error === 'Only its writer or an admin can change a note.', null);
+const asMember = api('meeting', { token: ana, body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === k1).live;
+check('…but a member reads them, none of them hers to change', asMember.length === 13 && asMember.every(n => n.mine === false), asMember.length);
+lv = api('removeLive', { token: adm.token, id: nid });
+check('an admin removes a note: gone from the item, its row kept and marked Removed', lv.ok && lv.data.live.length === 12 && !lv.data.live.some(n => n.id === nid) &&
+  book.sheets.Live.data.length === 14 && book.sheets.Live.data.find(r => r[0] === nid)[6] === true, [lv.data && lv.data.live.length, book.sheets.Live.data.length]);
+check('a removed note can\'t be changed', api('editLive', { token: adm.token, id: nid, text: 'x' }).error === 'That note isn\'t there now.', null);
 
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
@@ -334,7 +358,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 11, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 12, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

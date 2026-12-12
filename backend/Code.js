@@ -31,10 +31,14 @@ var TAB = {
   documents: { name: 'Documents', head: ['Doc ID', 'Title', 'Note', 'Places', 'State', 'File ID', 'File name', 'Type', 'Size', 'By', 'At', 'Approved by', 'Approved at'] },
   // A meeting's results, as an archivist records them at the meeting (Dec 12, 2026): one row an item, changed in place.
   // Shown in place of the tracker's Outcome and Vote. Result empty: cleared, and the tracker's show again.
-  results: { name: 'Results', head: ['Item', 'Result', 'Unanimous', 'For', 'Against', 'Abstaining', 'By', 'At'] }
+  results: { name: 'Results', head: ['Item', 'Result', 'Unanimous', 'For', 'Against', 'Abstaining', 'By', 'At'] },
+  // Reporting live (Dec 12, 2026): what an archivist records at the meeting, as it happens; members only.
+  // A note removed stays in the Sheet, marked Removed.
+  live: { name: 'Live', head: ['Note ID', 'Item', 'Account ID', 'Text', 'Created', 'Updated', 'Removed'] }
 };
 // What a meeting can do with an item, as an archivist picks it.
-var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'No action'];
+// "Public hearing only" is its own result (your |C1351, Dec 12): No action and No vote stay for the edge cases.
+var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'Public hearing only', 'No action'];
 // The three folders inside MCEW Documents (LOCAL.DOCS_FOLDER_ID), made by the site the first time it needs each.
 var DOC_FOLDERS = { waiting: 'Waiting for approval', shared: 'Shared', removed: 'Removed' };
 // What can be shared: documents and pictures, never programs.
@@ -110,7 +114,10 @@ var ACTIONS = {
   placeDoc: placeDoc_,
   removeDoc: removeDoc_,
   addFromDrive: addFromDrive_,
-  result: result_
+  result: result_,
+  addLive: addLive_,
+  editLive: editLive_,
+  removeLive: removeLive_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -413,13 +420,14 @@ function meeting_(req) {
   rows_(TAB.places).forEach(function (p) { if (p.State === 'Approved' || (admin && p.State === 'Draft')) pins[p.Item] = p.State; });
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   // Signed in, each item says how many documents it has, its watershed's included (|S9-P25); signed out, nothing.
-  var docCount = me ? docCounter_() : null, results = results_();
+  var docCount = me ? docCounter_() : null, results = results_(), live = me ? live_(me) : null;
   return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
     var out = Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
       reactions: tally_(reactions, 'i:' + it.key, me), pin: pins[it.key] || '' });
     if (docCount) out.docs = docCount(it.key);
     var r = results[it.key];
     if (r) { out.outcome = r.result; out.vote = r.vote; out.recorded = r; }
+    if (live) out.live = live[it.key] || [];   // members only: signed out, the item says nothing of it
     return out;
   }) };
 }
@@ -448,6 +456,61 @@ function results_() {
   });
   return out;
 }
+/* ── Reporting live (Dec 12, 2026): notes an archivist takes at the meeting ── */
+
+// Each item's notes, oldest first, for a member; mine: an archivist's own to change (or any, for an admin).
+function live_(me) {
+  var out = {}, names = null, admin = me.Role === 'Admin';
+  rows_(TAB.live).forEach(function (r) {
+    if (isTrue_(r.Removed) || !r.Text) return;
+    names = names || names_();
+    (out[r.Item] = out[r.Item] || []).push({ id: String(r['Note ID']), text: String(r.Text), at: ms_(r.Created), edited: ms_(r.Updated) > ms_(r.Created) + 1000,
+      by: names[r['Account ID']] || '', mine: admin || (recorder_(me) && r['Account ID'] === me['Account ID']) });
+  });
+  Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return a.at - b.at; }); });
+  return out;
+}
+function liveText_(v) {
+  var text = clean_(v, LIMITS.textMax + 1);
+  if (!text) throw new Error('Write something first.');
+  if (text.length > LIMITS.textMax) throw new Error('A note is ' + LIMITS.textMax.toLocaleString() + ' characters at most.');
+  return text;
+}
+function liveNote_(id) { return rows_(TAB.live).filter(function (r) { return String(r['Note ID']) === id && !isTrue_(r.Removed); })[0] || null; }
+// An archivist or an admin adds a note to an item, with no hourly limit.
+function addLive_(req) {
+  var a = accountOf_(req.token, true);
+  if (!recorder_(a)) throw new Error('Only an archivist or an admin can report live.');
+  var it = itemByKey_(String(req.item || '')), text = liveText_(req.text);
+  return withLock_(function () {
+    append_(TAB.live, { 'Note ID': 'L' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Item: it.key, 'Account ID': a['Account ID'], Text: text, Created: new Date(), Updated: new Date(), Removed: false });
+    return { item: it.key, live: live_(a)[it.key] || [] };
+  });
+}
+// Its writer, or an admin, changes a note or removes it (marked Removed: nothing is deleted).
+function liveMine_(req) {
+  var a = accountOf_(req.token, true), n = liveNote_(String(req.id || ''));
+  if (!n) throw new Error('That note isn\'t there now.');
+  if (a.Role !== 'Admin' && !(recorder_(a) && n['Account ID'] === a['Account ID'])) throw new Error('Only its writer or an admin can change a note.');
+  return { a: a, n: n };
+}
+function editLive_(req) {
+  var text = liveText_(req.text);
+  return withLock_(function () {
+    var m = liveMine_(req);
+    set_(TAB.live, m.n._row, 'Text', text);
+    set_(TAB.live, m.n._row, 'Updated', new Date());
+    return { item: m.n.Item, live: live_(m.a)[m.n.Item] || [] };
+  });
+}
+function removeLive_(req) {
+  return withLock_(function () {
+    var m = liveMine_(req);
+    set_(TAB.live, m.n._row, 'Removed', true);
+    return { item: m.n.Item, live: live_(m.a)[m.n.Item] || [] };
+  });
+}
+
 // An archivist or an admin records an item's result, changes it, or clears it (clear: true).
 function result_(req) {
   var a = accountOf_(req.token, true);

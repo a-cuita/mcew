@@ -207,8 +207,19 @@ a.btn { text-decoration: none; display: inline-block; }
 .grant-label { margin: 8px 0 2px; font-weight: 600; }
 .grant-list { margin: 0 0 8px; padding-left: 20px; }
 /* A meeting's result, recorded at the meeting (Dec 12, 2026). */
-.rec-row { margin-top: 8px; }
 .item-top .outcome.recorded { border-color: var(--accent); color: var(--accent); }
 .sheet .label { font-weight: 600; margin: 10px 0 0; }
 .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .rs-shows { margin: 10px 0 0; font-weight: 600; }
+/* Reporting live (Dec 12, 2026): its own colour, between an item's words and its comments and documents. */
+:root { --live: #b91c1c; --live-bg: #fef2f2; }
+@media (prefers-color-scheme: dark) { :root { --live: #f87171; --live-bg: #2a1616; } }
+.live { margin-top: 10px; padding: 8px 12px 10px; border-left: 4px solid var(--live); background: var(--live-bg); border-radius: 8px; }
+.live-head { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--live); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); flex: none; }
+.live-note { border-top: 1px solid var(--line); padding: 6px 0; }
+.live-note:first-of-type { border-top: 0; }
+.live-meta { font-size: 0.82rem; font-weight: 700; color: var(--live); }
+.live-text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live .composer textarea { width: 100%; }
+.live > .btn { margin-top: 6px; }
