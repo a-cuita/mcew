@@ -161,6 +161,7 @@
     if (!$('mapsheet').hidden) closeMap();
     if (!$('docsheet').hidden) closeDocSheet();
     if (!$('resultsheet').hidden) closeResult();
+    closeMenus();
   });
 
   /* ── Inviting people, for an admin ── */
@@ -329,14 +330,17 @@
     var recorder = canRecord() && !/^ev\|/.test(it.key);
     var live = Array.isArray(it.live) ? liveBox(it) : null;
     if (it.pin === 'Approved' || isAdmin() || recorder) {
-      var menu = el('div', 'menu'); menu.hidden = true;
+      // A drop-down from the ⋯ in the card's corner (your |C1372, |C1376, Dec 12), closed by a tap elsewhere or Escape.
+      var anchor = el('span', 'menu-anchor'), menu = el('div', 'menu'); menu.hidden = true;
+      menu.setAttribute('role', 'menu');
+      var closeMenu = function () { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); };
       if (it.pin === 'Approved' || isAdmin()) {
-        it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { menu.hidden = true; openMap(it); });
+        it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { closeMenu(); openMap(it); });
         menu.appendChild(it.mapBtn);
       }
       if (recorder) {
         var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
-          menu.hidden = true;
+          closeMenu();
           openResult(it, function (d) {
             it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
             showOutcome(oc, it);
@@ -344,12 +348,17 @@
           });
         });
         menu.appendChild(rb);
-        if (live) menu.appendChild(button('Report live', 'small', function () { menu.hidden = true; live.compose(); }));
+        if (live) menu.appendChild(button('Report live', 'small', function () { closeMenu(); live.compose(); }));
       }
-      var more = button('⋯', 'small more', function () { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); });
-      more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false');
-      top.appendChild(more);
-      c.appendChild(menu);
+      [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
+      var more = button('⋯', 'small more', function () {
+        var open = menu.hidden;
+        closeMenus();
+        menu.hidden = !open; more.setAttribute('aria-expanded', String(open));
+      });
+      more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-haspopup', 'menu');
+      anchor.appendChild(more); anchor.appendChild(menu);
+      top.appendChild(anchor);
     }
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
@@ -1162,6 +1171,12 @@
       if (/^#\/e\//.test(location.hash)) location.hash = '#/'; else route();
     }, function (err) { $('en-err').textContent = err.message; });
   });
+  // Every open ⋯ menu closes: on a tap outside it, on Escape, or when another opens.
+  function closeMenus() {
+    [].forEach.call(document.querySelectorAll('.menu:not([hidden])'), function (m) { m.hidden = true; var b = m.parentNode.querySelector('.more'); if (b) b.setAttribute('aria-expanded', 'false'); });
+  }
+  document.addEventListener('click', function (e) { if (!e.target.closest || !e.target.closest('.menu-anchor')) closeMenus(); });
+
   // The result on an item's top line: an archivist's, once recorded, or the tracker's.
   function showOutcome(oc, it) {
     oc.textContent = it.outcome ? it.outcome + (it.vote ? ' · ' + it.vote : '') : '';
@@ -1178,8 +1193,21 @@
     return d.toLocaleDateString('en-CA', { timeZone: tz }) === day ? t : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz }) + ', ' + t;
   }
   // The section on an item: its notes, oldest first; for an archivist, Add a note, and Change and Remove on their own.
+  // A date and time box, filled with now, or with the time given; and the time it says, in ms.
+  function pad2(n) { return ('0' + n).slice(-2); }
+  function whenBox(ms) {
+    var d = new Date(ms || Date.now()), w = el('div', 'live-when');
+    var day = el('input'); day.type = 'date'; day.value = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); day.setAttribute('aria-label', 'The day');
+    var at = el('input'); at.type = 'time'; at.value = pad2(d.getHours()) + ':' + pad2(d.getMinutes()); at.setAttribute('aria-label', 'The time');
+    w.appendChild(el('span', 'muted', 'At')); w.appendChild(day); w.appendChild(at);
+    w.ms = function () { var t = new Date(day.value + 'T' + (at.value || '00:00')).getTime(); return isNaN(t) ? null : t; };
+    w.set = function (v) { var x = new Date(v); day.value = x.getFullYear() + '-' + pad2(x.getMonth() + 1) + '-' + pad2(x.getDate()); at.value = pad2(x.getHours()) + ':' + pad2(x.getMinutes()); };
+    w.touched = false;
+    day.addEventListener('input', function () { w.touched = true; }); at.addEventListener('input', function () { w.touched = true; });
+    return w;
+  }
   function liveBox(it) {
-    var box = el('section', 'live'), composing = false;
+    var box = el('section', 'live'), composing = false, lastWhen = null;   // a time picked by hand stays for the next note
     box.setAttribute('aria-label', 'Reporting live');
     function draw(focus) {
       box.textContent = '';
@@ -1199,12 +1227,12 @@
           var acts = el('div', 'c-acts');
           acts.appendChild(button('Change', 'small link', function () {
             var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.value = n.text; ta.setAttribute('aria-label', 'Change the note');
-            var err = el('p', 'err'), row2 = el('div', 'row');
+            var when = whenBox(n.at), err = el('p', 'err'), row2 = el('div', 'row');
             var save = button('Save', 'small primary', function () {
-              act(save, 'Saving…', function () { return api('editLive', { id: n.id, text: ta.value }); }, 'Note saved.').then(function (d) { it.live = d.live; draw(); }, function (e) { err.textContent = e.message; });
+              act(save, 'Saving…', function () { return api('editLive', { id: n.id, text: ta.value, at: when.ms() }); }, 'Note saved.').then(function (d) { it.live = d.live; draw(); }, function (e) { err.textContent = e.message; });
             });
             row2.appendChild(save); row2.appendChild(button('Cancel', 'small', function () { draw(); }));
-            row.replaceChild(ta, words); acts.replaceWith(row2); row.appendChild(err);
+            row.replaceChild(ta, words); row.insertBefore(when, ta.nextSibling); acts.replaceWith(row2); row.appendChild(err);
             ta.focus();
           }));
           var rm = button('Remove', 'small link', function () {
@@ -1220,16 +1248,18 @@
       if (!composing) { box.appendChild(button('Add a note', 'small', function () { composing = true; draw(true); })); return; }
       var form = el('div', 'composer');
       var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.placeholder = 'What\'s happening at the meeting'; ta.setAttribute('aria-label', 'A note from the meeting');
-      var err = el('p', 'err'), row = el('div', 'row');
+      var when = whenBox(lastWhen), err = el('p', 'err'), row = el('div', 'row');
       var post = button('Post', 'small primary', function () {
         err.textContent = '';
-        act(post, 'Posting…', function () { return api('addLive', { item: it.key, text: ta.value }); }, 'Note posted.').then(function (d) {
+        var at = when.ms();
+        act(post, 'Posting…', function () { return api('addLive', { item: it.key, text: ta.value, at: at }); }, 'Note posted.').then(function (d) {
+          lastWhen = when.touched || lastWhen ? at : null;   // a note written after the fact: its day and time stay for the next
           it.live = d.live; draw(true);   // the box stays open for the next note
         }, function (e) { err.textContent = e.message; });
       });
       row.appendChild(post);
-      row.appendChild(button('Cancel', 'small', function () { composing = false; draw(); }));
-      form.appendChild(ta); form.appendChild(row); form.appendChild(err);
+      row.appendChild(button('Cancel', 'small', function () { composing = false; lastWhen = null; draw(); }));
+      form.appendChild(ta); form.appendChild(when); form.appendChild(row); form.appendChild(err);
       box.appendChild(form);
       if (focus && box.isConnected) ta.focus();
     }

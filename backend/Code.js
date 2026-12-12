@@ -476,14 +476,21 @@ function liveText_(v) {
   if (text.length > LIMITS.textMax) throw new Error('A note is ' + LIMITS.textMax.toLocaleString() + ' characters at most.');
   return text;
 }
+// A note's own time (your answer on |Q1060, Dec 12): when it happened at the meeting, given by its writer; never ahead of now.
+function liveAt_(v) {
+  if (v === '' || v == null) return null;
+  var t = Number(v);
+  if (!(t > Date.UTC(2020, 0, 1)) || t > Date.now() + 10 * 6e4) throw new Error('That time isn\'t one a note can have: it can\'t be ahead of now.');
+  return new Date(t);
+}
 function liveNote_(id) { return rows_(TAB.live).filter(function (r) { return String(r['Note ID']) === id && !isTrue_(r.Removed); })[0] || null; }
 // An archivist or an admin adds a note to an item, with no hourly limit.
 function addLive_(req) {
   var a = accountOf_(req.token, true);
   if (!recorder_(a)) throw new Error('Only an archivist or an admin can report live.');
-  var it = itemByKey_(String(req.item || '')), text = liveText_(req.text);
+  var it = itemByKey_(String(req.item || '')), text = liveText_(req.text), at = liveAt_(req.at) || new Date();
   return withLock_(function () {
-    append_(TAB.live, { 'Note ID': 'L' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Item: it.key, 'Account ID': a['Account ID'], Text: text, Created: new Date(), Updated: new Date(), Removed: false });
+    append_(TAB.live, { 'Note ID': 'L' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Item: it.key, 'Account ID': a['Account ID'], Text: text, Created: at, Updated: at, Removed: false });
     return { item: it.key, live: live_(a)[it.key] || [] };
   });
 }
@@ -495,9 +502,10 @@ function liveMine_(req) {
   return { a: a, n: n };
 }
 function editLive_(req) {
-  var text = liveText_(req.text);
+  var text = liveText_(req.text), at = liveAt_(req.at);
   return withLock_(function () {
     var m = liveMine_(req);
+    if (at && Math.abs(at.getTime() - ms_(m.n.Created)) >= 6e4) set_(TAB.live, m.n._row, 'Created', at);
     set_(TAB.live, m.n._row, 'Text', text);
     set_(TAB.live, m.n._row, 'Updated', new Date());
     return { item: m.n.Item, live: live_(m.a)[m.n.Item] || [] };

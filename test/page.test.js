@@ -604,6 +604,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .item-top .more');
     const menuPick = async (label) => { await pg.click(it7 + ' .item-top .more'); await pg.click(it7 + ' .menu .btn >> text=' + label); };
+    await pg.click(it7 + ' .item-top .more');
+    const drop = await pg.evaluate(s => { const b = document.querySelector(s + ' .item-top .more').getBoundingClientRect(), m = document.querySelector(s + ' .menu').getBoundingClientRect();
+      return { below: m.top >= b.bottom && m.top - b.bottom < 12, right: Math.abs(m.right - b.right) < 2, pos: getComputedStyle(document.querySelector(s + ' .menu')).position }; }, it7);
+    check('⋯ opens a drop-down from its corner, over the card (|C1372)', drop.below && drop.right && drop.pos === 'absolute', drop);
+    await shot(pg, '21-menu');
+    await pg.mouse.click(3, 420);   // the page's margin, clear of the menu
+    check('…a tap elsewhere closes it', !(await pg.isVisible(it7 + ' .menu')), null);
+    await pg.click(it7 + ' .item-top .more'); await pg.keyboard.press('Escape');
+    check('…and so does Escape', !(await pg.isVisible(it7 + ' .menu')), null);
     check('Archivist in her Role cell: nothing new under the item\'s words; ⋯ holds Record result and Report live', !(await pg.$('.rec-row')) &&
       (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))).endsWith('Record result|Report live') && (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', null);
     await menuPick('Record result');
@@ -655,9 +664,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Post: the note, with its time and her name; the box stays open, empty, for the next', /^(Dec \d{1,2}, )?\d{1,2}:\d\d [AP]M · Ana A\.$/.test(meta) &&
       (await pg.textContent(it7 + ' .live-text')) === 'Concerns from the audience:\n- traffic on Fleming Road' && (await pg.inputValue(it7 + ' .live textarea')) === '',
       [meta, await pg.textContent(it7 + ' .live-text'), await pg.inputValue(it7 + ' .live textarea').catch(e => 'no box')]);
+    const def = await pg.evaluate(s => ({ day: document.querySelector(s + ' .live-when input[type=date]').value, at: document.querySelector(s + ' .live-when input[type=time]').value }), it7);
+    check('the note box has its day and time, filled with now', /^\d{4}-\d\d-\d\d$/.test(def.day) && /^\d\d:\d\d$/.test(def.at), def);
+    await pg.fill(it7 + ' .live-when input[type=date]', '2026-12-01'); await pg.fill(it7 + ' .live-when input[type=time]', '17:20');
     await pg.fill(it7 + ' .live textarea', 'Answer from the City: a traffic study comes first.');
     await pg.click(it7 + ' .live .btn >> text=Post');
     await pg.waitForFunction(s => document.querySelectorAll(s + ' .live-note').length === 2, it7);
+    const notes2 = await pg.$$eval(it7 + ' .live-meta', ms => ms.map(m => m.textContent));
+    check('a note given the meeting\'s day and 5:20 PM: shown first, as 5:20 PM, no date (|Q1060)', notes2[0] === '5:20 PM · Ana A.', notes2);
+    check('…and the box keeps that day and time for the next one', (await pg.inputValue(it7 + ' .live-when input[type=date]')) === '2026-12-01' && (await pg.inputValue(it7 + ' .live-when input[type=time]')) === '17:20', null);
     const order = await pg.evaluate(s => { const c = document.querySelector(s), kids = [...c.children]; return { live: kids.indexOf(c.querySelector('.live')), subject: kids.indexOf(c.querySelector('.subject')), bar: kids.indexOf(c.querySelector('.bar')), docs: kids.indexOf(c.querySelector('.docs')), thread: kids.indexOf(c.querySelector('.thread')) }; }, it7);
     check('between the item\'s words and its comments and documents', order.subject < order.live && order.live < order.bar && order.live < order.docs && order.live < order.thread, order);
     const colours = await pg.evaluate(s => ({ live: getComputedStyle(document.querySelector(s + ' .live')).borderLeftColor, docs: getComputedStyle(document.querySelector(s + ' .docs')).borderLeftColor }), it7);
@@ -665,14 +680,14 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '20-reporting-live');
     check('on a phone, Reporting live doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await pg.click(it7 + ' .live .btn >> text=Cancel');
-    await pg.click(it7 + ' .live-note >> nth=0 >> .btn >> text=Change');
+    await pg.click(it7 + ' .live-note:has-text("Concerns from the audience") .btn >> text=Change');
     await pg.fill(it7 + ' .live-note textarea', 'Concerns from the audience: traffic on Fleming Road.');
     g.__clock(later += 6e4);   // a minute on: changed
     await pg.click(it7 + ' .live-note .btn >> text=Save');
-    await pg.waitForFunction(s => /changed$/.test(document.querySelector(s + ' .live-meta').textContent), it7);
-    check('Change: the new words, marked changed', (await pg.textContent(it7 + ' .live-text >> nth=0')) === 'Concerns from the audience: traffic on Fleming Road.', null);
+    await pg.waitForFunction(s => [...document.querySelectorAll(s + ' .live-meta')].some(m => /changed$/.test(m.textContent)), it7);
+    check('Change: the new words, marked changed', (await pg.textContent(it7 + ' .live-note:has-text("Concerns from the audience") .live-text')) === 'Concerns from the audience: traffic on Fleming Road.', null);
     pg.once('dialog', d => d.accept());
-    await pg.click(it7 + ' .live-note >> nth=1 >> .btn >> text=Remove');
+    await pg.click(it7 + ' .live-note:has-text("Answer from the City") .btn >> text=Remove');
     await pg.waitForFunction(s => document.querySelectorAll(s + ' .live-note').length === 1, it7);
     check('Remove: the note goes; Add a note is there for the next', (await pg.isVisible(it7 + ' .live .btn >> text=Add a note')), null);
     check('an archivist: no errors', errs.length === 0, errs);

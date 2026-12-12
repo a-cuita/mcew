@@ -346,6 +346,16 @@ check('…but a member reads them, none of them hers to change', asMember.length
 lv = api('removeLive', { token: adm.token, id: nid });
 check('an admin removes a note: gone from the item, its row kept and marked Removed', lv.ok && lv.data.live.length === 12 && !lv.data.live.some(n => n.id === nid) &&
   book.sheets.Live.data.length === 14 && book.sheets.Live.data.find(r => r[0] === nid)[6] === true, [lv.data && lv.data.live.length, book.sheets.Live.data.length]);
+// Its own time (|Q1060): a note written after the meeting keeps when it happened.
+const atMeeting = Date.parse('2026-12-01T23:20:00Z');   // 5:20 PM in Montgomery
+acct()[3] = 'Archivist';
+lv = api('addLive', { token: ana, item: k1, text: 'Written after: the audience asked about traffic.', at: atMeeting });
+const back = lv.data.live.find(n => n.text.startsWith('Written after'));
+check('a note given its time: kept at that time, ordered by it, and not marked changed', back.at === atMeeting && lv.data.live[0].id === back.id && back.edited === false, [back, lv.data.live.map(n => n.at)]);
+check('a time ahead of now: refused', /can't be ahead of now/.test(api('addLive', { token: ana, item: k1, text: 'x', at: g.Date.now() + 36e5 }).error), null);
+lv = api('editLive', { token: ana, id: back.id, text: back.text, at: atMeeting + 6e4 });
+check('Change moves its time too', lv.data.live.find(n => n.id === back.id).at === atMeeting + 6e4, lv.data.live.find(n => n.id === back.id));
+acct()[3] = 'Member';
 check('a removed note can\'t be changed', api('editLive', { token: adm.token, id: nid, text: 'x' }).error === 'That note isn\'t there now.', null);
 
 api('signOut', { token: ana });
