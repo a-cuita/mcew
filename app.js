@@ -95,6 +95,8 @@
   // until switched back. Only the page changes; the backend still knows you're an admin.
   var asMember = store('get', 'mcew-as-member') === '1';
   function isAdmin() { return !!(state.me && state.me.admin && !asMember); }
+  // An archivist or an admin records a meeting's results (Dec 12, 2026); not while an admin views as a member.
+  function canRecord() { return !!(state.me && (state.me.admin || state.me.archivist) && !asMember); }
   function setAsMember(on) { asMember = on; store('set', 'mcew-as-member', on ? '1' : '0'); drawWho(); route(); toast(on ? 'Viewing as a member.' : 'Back to the admin view.'); }
   function drawWho() {
     var w = $('who');
@@ -158,6 +160,7 @@
     if (!$('entry').hidden) closeEntry();
     if (!$('mapsheet').hidden) closeMap();
     if (!$('docsheet').hidden) closeDocSheet();
+    if (!$('resultsheet').hidden) closeResult();
   });
 
   /* ── Inviting people, for an admin ── */
@@ -286,6 +289,7 @@
     items.appendChild(el('p', 'muted', 'Loading the agenda…'));
     v.appendChild(items);
     api('meeting', { date: date, body: body }).then(function (d) {
+      if (d.me) { state.me = d.me; drawWho(); }   // its role too, for Record result (Dec 12, 2026)
       items.textContent = '';
       if (d.entry && d.entry.time) head.appendChild(el('p', 'when', clock(d.entry.time)));
       if (d.entry && d.entry.note) head.appendChild(el('p', 'note', d.entry.note));
@@ -316,7 +320,9 @@
     var top = el('div', 'item-top');
     top.appendChild(el('span', 'num', it.item ? 'Item ' + it.item : 'Item'));
     if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
-    if (it.outcome) top.appendChild(el('span', 'outcome', it.outcome + (it.vote ? ' · ' + it.vote : '')));
+    var oc = el('span', 'outcome');
+    top.appendChild(oc);
+    showOutcome(oc, it);
     c.appendChild(top);
     // ⋯, with Map in it (|S9-P17): for everyone once a pin is approved; for an admin, always. Nothing up front.
     if (it.pin === 'Approved' || isAdmin()) {
@@ -329,6 +335,19 @@
       c.appendChild(menu);
     }
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
+    // Record result, for an archivist or an admin, in reach during the meeting.
+    if (canRecord() && !/^ev\|/.test(it.key)) {
+      var rec = el('div', 'row rec-row');
+      var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
+        openResult(it, function (d) {
+          it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
+          showOutcome(oc, it);
+          rb.textContent = it.recorded ? 'Change result' : 'Record result';
+        });
+      });
+      rec.appendChild(rb);
+      c.appendChild(rec);
+    }
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
     if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
@@ -1137,6 +1156,79 @@
       if (/^#\/e\//.test(location.hash)) location.hash = '#/'; else route();
     }, function (err) { $('en-err').textContent = err.message; });
   });
+  // The result on an item's top line: an archivist's, once recorded, or the tracker's.
+  function showOutcome(oc, it) {
+    oc.textContent = it.outcome ? it.outcome + (it.vote ? ' · ' + it.vote : '') : '';
+    oc.hidden = !it.outcome;
+    oc.classList.toggle('recorded', !!it.recorded);
+    oc.title = it.recorded && it.recorded.by ? 'Recorded by ' + it.recorded.by : '';
+  }
+
+  /* ── A meeting's result (Dec 12, 2026): picked in a few taps, during the meeting ── */
+  var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'No action'];
+  var VOTES = [['unanimous', 'Unanimous'], ['counted', 'Counted'], ['none', 'No vote']];
+  var res = { it: null, done: null, result: '', vote: 'none' };
+  function voteText(vote, f, ag, ab) {
+    if (vote === 'unanimous') return 'unanimous';
+    if (vote !== 'counted') return '';
+    var out = [];
+    if (f !== '') out.push(f + ' for');
+    if (ag !== '') out.push(ag + ' against');
+    if (ab !== '' && +ab > 0) out.push(ab + ' abstaining');
+    return out.join(', ');
+  }
+  function drawResultChoices() {
+    var rbox = $('rs-results'), vbox = $('rs-votes');
+    rbox.textContent = ''; vbox.textContent = '';
+    RESULTS.forEach(function (r) {
+      var b = button(r, 'small toggle' + (res.result === r ? ' on' : ''), function () { res.result = r; $('rs-err').textContent = ''; drawResultChoices(); });
+      b.setAttribute('aria-pressed', res.result === r ? 'true' : 'false');
+      rbox.appendChild(b);
+    });
+    VOTES.forEach(function (v) {
+      var b = button(v[1], 'small toggle' + (res.vote === v[0] ? ' on' : ''), function () { res.vote = v[0]; drawResultChoices(); });
+      b.setAttribute('aria-pressed', res.vote === v[0] ? 'true' : 'false');
+      vbox.appendChild(b);
+    });
+    $('rs-counts').hidden = res.vote !== 'counted';
+    var vt = voteText(res.vote, $('rs-for').value, $('rs-against').value, $('rs-abstaining').value);
+    $('rs-shows').textContent = res.result ? 'Shows as: ' + res.result + (vt ? ' · ' + vt : '') : 'Pick the result.';
+  }
+  function openResult(it, done) {
+    var r = it.recorded || null;
+    res = { it: it, done: done, result: r ? r.result : '', vote: r ? (r.unanimous ? 'unanimous' : (r.for !== '' || r.against !== '' || r.abstaining !== '' ? 'counted' : 'none')) : 'none' };
+    $('rs-for').value = r && r.for !== '' ? r.for : '';
+    $('rs-against').value = r && r.against !== '' ? r.against : '';
+    $('rs-abstaining').value = r && r.abstaining !== '' ? r.abstaining : '';
+    $('rs-item').textContent = (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '') + (it.subject ? ': ' + it.subject.slice(0, 120) + (it.subject.length > 120 ? '…' : '') : '');
+    $('rs-head').textContent = r ? 'Change the result' : 'Record the result';
+    $('rs-clear').hidden = !r;
+    $('rs-err').textContent = '';
+    drawResultChoices();
+    $('resultsheet').hidden = false;
+  }
+  function closeResult() { $('resultsheet').hidden = true; }
+  ['rs-for', 'rs-against', 'rs-abstaining'].forEach(function (id) { $(id).addEventListener('input', drawResultChoices); });
+  $('rs-close').addEventListener('click', closeResult);
+  $('resultsheet').addEventListener('click', function (e) { if (e.target === $('resultsheet')) closeResult(); });
+  $('result-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('rs-err').textContent = '';
+    if (!res.result) { $('rs-err').textContent = 'Pick the result.'; return; }
+    var counted = res.vote === 'counted';
+    var body = { item: res.it.key, result: res.result, unanimous: res.vote === 'unanimous',
+      for: counted ? $('rs-for').value : '', against: counted ? $('rs-against').value : '', abstaining: counted ? $('rs-abstaining').value : '' };
+    act($('rs-save'), 'Saving…', function () { return api('result', body); }, 'Result saved.').then(function (d) {
+      closeResult(); res.done(d);
+    }, function (err) { $('rs-err').textContent = err.message; });
+  });
+  $('rs-clear').addEventListener('click', function () {
+    if (!confirm('Clear this result?')) return;
+    act($('rs-clear'), 'Clearing…', function () { return api('result', { item: res.it.key, clear: true }); }, 'Result cleared.').then(function (d) {
+      closeResult(); res.done(d);
+    }, function (err) { $('rs-err').textContent = err.message; });
+  });
+
   function drawReacts(box, tally, target, after) {
     box.textContent = '';
     REACTIONS.forEach(function (r) {
@@ -1269,6 +1361,6 @@
   window.addEventListener('hashchange', route);
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
-  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); if (d.me && d.me.admin) route(); }, function () {});   // the real role: the admin's page drawn again
+  if (state.token) api('me').then(function (d) { state.me = d.me; if (!d.me) signedOut(); drawWho(); if (d.me && (d.me.admin || d.me.archivist)) route(); }, function () {});   // the real role: an admin's or archivist's page drawn again
   route();
 })();

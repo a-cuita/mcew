@@ -28,8 +28,13 @@ var TAB = {
   places: { name: 'Places', head: ['Item', 'Lat', 'Lng', 'State', 'By', 'At', 'Suggested lat', 'Suggested lng', 'Suggested from'] },
   // Documents (|S9-P25): the catalog. A file lives in one folder; its Places say where it shows, one a line:
   // item:<an agenda item's key>, shed:<a watershed's HUC-12>, or library. Changing them moves no file.
-  documents: { name: 'Documents', head: ['Doc ID', 'Title', 'Note', 'Places', 'State', 'File ID', 'File name', 'Type', 'Size', 'By', 'At', 'Approved by', 'Approved at'] }
+  documents: { name: 'Documents', head: ['Doc ID', 'Title', 'Note', 'Places', 'State', 'File ID', 'File name', 'Type', 'Size', 'By', 'At', 'Approved by', 'Approved at'] },
+  // A meeting's results, as an archivist records them at the meeting (Dec 12, 2026): one row an item, changed in place.
+  // Shown in place of the tracker's Outcome and Vote. Result empty: cleared, and the tracker's show again.
+  results: { name: 'Results', head: ['Item', 'Result', 'Unanimous', 'For', 'Against', 'Abstaining', 'By', 'At'] }
 };
+// What a meeting can do with an item, as an archivist picks it.
+var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'No action'];
 // The three folders inside MCEW Documents (LOCAL.DOCS_FOLDER_ID), made by the site the first time it needs each.
 var DOC_FOLDERS = { waiting: 'Waiting for approval', shared: 'Shared', removed: 'Removed' };
 // What can be shared: documents and pictures, never programs.
@@ -104,7 +109,8 @@ var ACTIONS = {
   uploadDoc: uploadDoc_,
   placeDoc: placeDoc_,
   removeDoc: removeDoc_,
-  addFromDrive: addFromDrive_
+  addFromDrive: addFromDrive_,
+  result: result_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -293,7 +299,9 @@ function accountOf_(token, need) {
   if (Date.now() - ms_(s['Last used']) > 36e5) set_(TAB.sessions, s._row, 'Last used', new Date());
   return a;
 }
-function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: a.Role === 'Admin' } : null; }
+function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: a.Role === 'Admin', archivist: a.Role === 'Archivist' } : null; }
+// An archivist (Role "Archivist" in the Accounts tab) or an admin: records results, and comments with no hourly limit (Dec 12, 2026).
+function recorder_(a) { return !!a && (a.Role === 'Admin' || a.Role === 'Archivist'); }
 function emailOf_(v) {
   var e = String(v || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 120) throw new Error('That doesn\'t look like an email address.');
@@ -405,13 +413,65 @@ function meeting_(req) {
   rows_(TAB.places).forEach(function (p) { if (p.State === 'Approved' || (admin && p.State === 'Draft')) pins[p.Item] = p.State; });
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   // Signed in, each item says how many documents it has, its watershed's included (|S9-P25); signed out, nothing.
-  var docCount = me ? docCounter_() : null;
+  var docCount = me ? docCounter_() : null, results = results_();
   return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
     var out = Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
       reactions: tally_(reactions, 'i:' + it.key, me), pin: pins[it.key] || '' });
     if (docCount) out.docs = docCount(it.key);
+    var r = results[it.key];
+    if (r) { out.outcome = r.result; out.vote = r.vote; out.recorded = r; }
     return out;
   }) };
+}
+
+/* ── Results, recorded at the meeting (Dec 12, 2026) ── */
+
+// The vote as the item shows it: "unanimous", or "4 for, 4 against, 1 abstaining" (abstaining only when there are some).
+function voteText_(unanimous, f, ag, ab) {
+  if (unanimous) return 'unanimous';
+  var out = [];
+  if (f !== '') out.push(f + ' for');
+  if (ag !== '') out.push(ag + ' against');
+  if (ab !== '' && ab > 0) out.push(ab + ' abstaining');
+  return out.join(', ');
+}
+function count_(v) { return v === '' || v == null ? '' : Number(v); }
+function isTrue_(v) { return v === true || v === 'TRUE'; }
+// Each item's recorded result, by key, with who recorded it and when.
+function results_() {
+  var out = {}, names = null;
+  rows_(TAB.results).forEach(function (r) {
+    if (!r.Result) return;
+    names = names || names_();
+    var f = count_(r.For), ag = count_(r.Against), ab = count_(r.Abstaining), u = isTrue_(r.Unanimous);
+    out[r.Item] = { result: String(r.Result), unanimous: u, for: f, against: ag, abstaining: ab, vote: voteText_(u, f, ag, ab), by: names[r.By] || '', at: ms_(r.At) };
+  });
+  return out;
+}
+// An archivist or an admin records an item's result, changes it, or clears it (clear: true).
+function result_(req) {
+  var a = accountOf_(req.token, true);
+  if (!recorder_(a)) throw new Error('Only an archivist or an admin can record a result.');
+  var it = itemByKey_(String(req.item || ''));
+  if (/^ev\|/.test(it.key)) throw new Error('A result is for an agenda item.');
+  var clear = req.clear === true, result = String(req.result || ''), unanimous = !clear && req.unanimous === true;
+  if (!clear && RESULTS.indexOf(result) === -1) throw new Error('Pick the result.');
+  var num = function (v, what) {
+    if (clear || unanimous || v === '' || v == null) return '';
+    var n = Number(v);
+    if (!(n >= 0 && n <= 50 && Math.floor(n) === n)) throw new Error('The ' + what + ' count is a whole number, 0 to 50.');
+    return n;
+  };
+  var f = num(req.for, 'for'), ag = num(req.against, 'against'), ab = num(req.abstaining, 'abstaining');
+  return withLock_(function () {
+    var had = rows_(TAB.results).filter(function (r) { return r.Item === it.key; })[0];
+    var row = { Item: it.key, Result: clear ? '' : result, Unanimous: unanimous, For: f, Against: ag, Abstaining: ab, By: a['Account ID'], At: new Date() };
+    if (had) ['Result', 'Unanimous', 'For', 'Against', 'Abstaining', 'By', 'At'].forEach(function (h) { set_(TAB.results, had._row, h, row[h]); });
+    else if (!clear) append_(TAB.results, row);
+    var r = results_()[it.key] || null;
+    // Cleared: the tracker's own outcome and vote, if it has them.
+    return { item: it.key, outcome: r ? r.result : (it.outcome || ''), vote: r ? r.vote : (it.vote || ''), recorded: r };
+  });
 }
 function isHidden_(c) { return c.Hidden === true || c.Hidden === 'TRUE'; }
 function tally_(reactions, target, me) {
@@ -461,7 +521,7 @@ function comment_(req) {
       if (!p || p.Item !== it.key) throw new Error('That comment isn\'t on this item.');
       if (p.Parent) parent = p.Parent;   // replies stay one level deep
     }
-    if (all.filter(function (c) { return c['Account ID'] === a['Account ID'] && Date.now() - ms_(c.Created) < 36e5; }).length >= LIMITS.commentsAnHour)
+    if (!recorder_(a) && all.filter(function (c) { return c['Account ID'] === a['Account ID'] && Date.now() - ms_(c.Created) < 36e5; }).length >= LIMITS.commentsAnHour)
       throw new Error('That\'s ' + LIMITS.commentsAnHour + ' comments this hour. Try again a little later.');
     append_(TAB.comments, { 'Comment ID': 'C' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Item: it.key, Parent: parent, 'Account ID': a['Account ID'], Text: text, Created: new Date(), Hidden: false });
     return thread_({ item: it.key, token: req.token });

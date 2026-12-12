@@ -589,6 +589,63 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('a member, after: no errors', errs.length === 0, errs);
     await ctx.close();
 
+    // The Archivist (Dec 12, 2026): Record result on each item, for an archivist or an admin.
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .talk');
+    check('a member: no Record result', !(await pg.$('.rec-row')), null);
+    await ctx.close();
+    const accounts = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Accounts.data;
+    accounts.find(r => r[1] === 'ana@example.org')[3] = 'Archivist';
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .rec-row .btn');
+    check('Archivist in her Role cell: Record result on each item, and the tracker\'s outcome on item 7 as before', (await pg.$$('.rec-row')).length === 2 &&
+      (await pg.textContent(it7 + ' .rec-row .btn')) === 'Record result' && (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', await pg.textContent(it7 + ' .outcome'));
+    await pg.click(it7 + ' .rec-row .btn');
+    await pg.waitForSelector('#resultsheet:not([hidden])');
+    check('the sheet: the item, the five results, and the vote', /^Item 7 · RZ-2026-015: /.test(await pg.textContent('#rs-item')) &&
+      (await pg.$$eval('#rs-results .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Approved|Denied|Held over|Withdrawn|No action' &&
+      (await pg.$$eval('#rs-votes .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Unanimous|Counted|No vote' && (await pg.textContent('#rs-shows')) === 'Pick the result.', null);
+    await pg.click('#rs-save');
+    check('Save with no result: "Pick the result."', (await pg.textContent('#rs-err')) === 'Pick the result.', null);
+    await pg.click('#rs-results .btn >> text=Denied');
+    check('…picking one clears it', (await pg.textContent('#rs-err')) === '', null);
+    await pg.click('#rs-votes .btn >> text=Counted');
+    await pg.fill('#rs-for', '4'); await pg.fill('#rs-against', '4'); await pg.fill('#rs-abstaining', '1');
+    check('…Denied, counted 4, 4 and 1: "Shows as: Denied · 4 for, 4 against, 1 abstaining"', (await pg.textContent('#rs-shows')) === 'Shows as: Denied · 4 for, 4 against, 1 abstaining' &&
+      (await pg.getAttribute('#rs-results .btn >> text=Denied', 'aria-pressed')) === 'true', await pg.textContent('#rs-shows'));
+    await shot(pg, '19-result-sheet');
+    check('on a phone, the sheet doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await pg.click('#rs-save');
+    await pg.waitForSelector('#resultsheet', { state: 'hidden' });
+    check('Save: "Result saved.", and the item shows it at once, in place of the tracker\'s', (await pg.textContent('#toast')) === 'Result saved.' &&
+      (await pg.textContent(it7 + ' .outcome')) === 'Denied · 4 for, 4 against, 1 abstaining' && (await pg.textContent(it7 + ' .rec-row .btn')) === 'Change result', await pg.textContent(it7 + ' .outcome'));
+    await pg.reload(); await pg.waitForSelector(it7 + ' .rec-row .btn');
+    check('…and after a reload, for everyone, with who recorded it', (await pg.textContent(it7 + ' .outcome')) === 'Denied · 4 for, 4 against, 1 abstaining' &&
+      (await pg.getAttribute(it7 + ' .outcome', 'title')) === 'Recorded by Ana A.', null);
+    await pg.click(it7 + ' .rec-row .btn');
+    await pg.waitForSelector('#resultsheet:not([hidden])');
+    check('Change result: the sheet opens with it picked, and Clear result', (await pg.textContent('#rs-head')) === 'Change the result' && (await pg.inputValue('#rs-against')) === '4' &&
+      (await pg.getAttribute('#rs-votes .btn >> text=Counted', 'aria-pressed')) === 'true' && await pg.isVisible('#rs-clear'), null);
+    await pg.click('#rs-results .btn >> text=Approved');
+    await pg.click('#rs-votes .btn >> text=Unanimous');
+    check('…Approved, unanimous: the counts put away', (await pg.textContent('#rs-shows')) === 'Shows as: Approved · unanimous' && !(await pg.isVisible('#rs-counts')), null);
+    await pg.click('#rs-save');
+    await pg.waitForSelector('#resultsheet', { state: 'hidden' });
+    check('…saved: Approved · unanimous', (await pg.textContent(it7 + ' .outcome')) === 'Approved · unanimous', await pg.textContent(it7 + ' .outcome'));
+    await pg.click(it7 + ' .rec-row .btn');
+    await pg.waitForSelector('#resultsheet:not([hidden])');
+    pg.once('dialog', d => d.accept());
+    await pg.click('#rs-clear');
+    await pg.waitForSelector('#resultsheet', { state: 'hidden' });
+    check('Clear result: the tracker\'s outcome shows again', (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3' && (await pg.textContent(it7 + ' .rec-row .btn')) === 'Record result', await pg.textContent(it7 + ' .outcome'));
+    check('an archivist: no errors', errs.length === 0, errs);
+    await ctx.close();
+    accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
+
     // 319 grants in our watersheds (|S9-P26): a page of its own, open to anyone; names in full.
     ({ pg, ctx, errs } = await open(b, true));
     await pg.goto(SITE + '#/watersheds');

@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its ten tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents', said);
+check('setup makes the community Sheet with its eleven tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -297,6 +297,33 @@ const its = api('items', { token: bee }).data.items;
 check('the agenda items to choose from, newest first; signed out, refused', its[0].date >= its[its.length - 1].date && its.some(i => i.key === pk) && api('items', {}).code === 'signed-out', its.map(i => i.date));
 for (let i = 0; i < 9; i++) api('uploadDoc', { token: bee, places: ['library'], name: 'n' + i + '.txt', data: B64('n') });
 check('the 11th document in an hour from one member: refused', /10 documents this hour/.test(api('uploadDoc', { token: bee, places: ['library'], name: 'n.txt', data: B64('n') }).error), null);
+// The Archivist (Dec 12, 2026): no hourly limit on comments, and a meeting's results recorded on its items.
+g.__clock(NOW + 5 * 36e5);
+const k7 = '2026-12-01|City Council|7', acct = () => book.sheets.Accounts.data.find(r => r[1] === 'ana@example.org');
+for (let i = 0; i < 10; i++) api('comment', { token: ana, item: k7, text: 'At the meeting ' + i });
+check('a member: the 11th comment in an hour is still refused', /10 comments this hour/.test(api('comment', { token: ana, item: k7, text: 'eleven' }).error), null);
+check('a member can\'t record a result', api('result', { token: ana, item: k7, result: 'Denied' }).error === 'Only an archivist or an admin can record a result.', null);
+acct()[3] = 'Archivist';
+check('Archivist in her Role cell: the meeting says so', api('meeting', { token: ana, body: 'City Council', date: '2026-12-01' }).data.me.archivist === true, null);
+check('an archivist: the 11th and 12th comments in the hour go in', api('comment', { token: ana, item: k7, text: 'eleven' }).ok && api('comment', { token: ana, item: k7, text: 'twelve' }).ok, null);
+for (let i = 0; i < 11; i++) api('comment', { token: adm.token, item: k7, text: 'Admin at the meeting ' + i });
+check('an admin: no hourly limit either', api('comment', { token: adm.token, item: k7, text: 'the 12th' }).ok, null);
+let rs = api('result', { token: ana, item: k7, result: 'Denied', unanimous: false, for: '4', against: 4, abstaining: '1' });
+let m7 = () => api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.key === k7);
+check('Denied, 4 for, 4 against, 1 abstaining: the item shows it, over the tracker\'s Deferred, with who recorded it',
+  rs.ok && m7().outcome === 'Denied' && m7().vote === '4 for, 4 against, 1 abstaining' && m7().recorded.by === 'Ana A.', [rs, m7()]);
+rs = api('result', { token: adm.token, item: k7, result: 'Approved', unanimous: true, for: '9' });
+check('changed to Approved, unanimous: one row for the item, the counts let go', rs.data.outcome === 'Approved' && rs.data.vote === 'unanimous' && m7().vote === 'unanimous' &&
+  book.sheets.Results.data.length === 2 && book.sheets.Results.data[1][3] === '', [rs.data, book.sheets.Results.data]);
+check('no abstentions: not said', api('result', { token: ana, item: k7, result: 'Approved', for: 7, against: 2, abstaining: 0 }).data.vote === '7 for, 2 against', null);
+check('a result that isn\'t one of the five: "Pick the result."', api('result', { token: ana, item: k7, result: 'Tabled' }).error === 'Pick the result.', null);
+check('a count that isn\'t a whole number, 0 to 50: refused', /The against count is a whole number, 0 to 50/.test(api('result', { token: ana, item: k7, result: 'Denied', against: '4.5' }).error), null);
+check('signed out: "Sign in first."', api('result', { item: k7, result: 'Denied' }).error === 'Sign in first.', null);
+rs = api('result', { token: ana, item: k7, clear: true });
+check('cleared: the tracker\'s own outcome shows again (Deferred · 6-3), and the row stays, emptied', rs.data.outcome === 'Deferred' && rs.data.vote === '6-3' && !rs.data.recorded &&
+  m7().outcome === 'Deferred' && m7().vote === '6-3' && !m7().recorded && book.sheets.Results.data.length === 2 && book.sheets.Results.data[1][1] === '', [rs.data, m7()]);
+acct()[3] = 'Member';
+
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);
@@ -307,7 +334,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 10, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 11, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

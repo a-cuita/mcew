@@ -206,3 +206,9 @@ a.btn { text-decoration: none; display: inline-block; }
 .grant h2 { overflow-wrap: anywhere; }
 .grant-label { margin: 8px 0 2px; font-weight: 600; }
 .grant-list { margin: 0 0 8px; padding-left: 20px; }
+/* A meeting's result, recorded at the meeting (Dec 12, 2026). */
+.rec-row { margin-top: 8px; }
+.item-top .outcome.recorded { border-color: var(--accent); color: var(--accent); }
+.sheet .label { font-weight: 600; margin: 10px 0 0; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.rs-shows { margin: 10px 0 0; font-weight: 600; }
