@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its thirteen tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides', said);
+check('setup makes the community Sheet with its fourteen tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides,Guide views', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -358,32 +358,45 @@ check('Change moves its time too', lv.data.live.find(n => n.id === back.id).at =
 acct()[3] = 'Member';
 check('a removed note can\'t be changed', api('editLive', { token: adm.token, id: nid, text: 'x' }).error === 'That note isn\'t there now.', null);
 
-// Guides (|S9-U31, Dec 16): the Guides tab, written once with the Archivist guide, then edited by hand in the Sheet.
-const gTab = () => book.sheets.Guides.data;
-check('the Guides tab: its headings, and the Archivist guide\'s six steps, written once', gTab()[0].join() === 'Guide,Who,Step,Heading,Text' &&
-  gTab().length === 7 && gTab().slice(1).every(r => r[0] === 'Archivist'), gTab().length);
-check('sign-in brings the guides with it: an admin\'s, all six steps', adm.guides && adm.guides.length === 1 && adm.guides[0].steps.length === 6, adm.guides);
+// Guides (|S9-U31, Dec 16): the Guides tab, written once with the Archivist guide's tour, then edited by hand in the Sheet;
+// and who has seen which version, finished or skipped (Coalition Builder's pattern, |M1794).
+const gTab = () => book.sheets.Guides.data, vTab = () => book.sheets['Guide views'].data;
+const ARCH = 'Welcome, archivist|This guide, any time|An agenda item|Your tools|Record a result|Report live|A note\'s day and time|Change or remove a note';
+check('the Guides tab: its headings, and the Archivist guide\'s nine steps, written once, version 1', gTab()[0].join() === 'Guide,Who,Step,Heading,Text,Target,Action,Version' &&
+  gTab().length === 10 && gTab().slice(1).every(r => r[0] === 'Archivist' && r[7] === 1), gTab().length);
+check('sign-in brings the guides with it: an admin\'s, all nine steps, version 1, not seen yet', adm.guides && adm.guides.length === 1 && adm.guides[0].steps.length === 9 &&
+  adm.guides[0].version === 1 && adm.guides[0].seen === 0, adm.guides);
 let gm = api('me', { token: ana }).data;
 check('a member: no guides', Array.isArray(gm.guides) && gm.guides.length === 0, gm.guides);
+check('a member can\'t mark a guide seen that isn\'t theirs', /no guide by that name/.test(api('guideSeen', { token: ana, guide: 'Archivist', version: 1, outcome: 'Finished' }).error), null);
 acct()[3] = 'Archivist';
 gm = api('me', { token: ana }).data;
-check('an archivist: the Archivist guide, its five steps in order, without the admins\' step', gm.guides.length === 1 && gm.guides[0].name === 'Archivist' &&
-  gm.guides[0].steps.map(s => s.heading).join('|') === 'What an archivist does|Record a result|Report live|A note\'s day and time|Change or remove a note', gm.guides);
+check('an archivist: the Archivist guide, its eight steps in order, without the admins\' step, each with its spot and action', gm.guides.length === 1 && gm.guides[0].name === 'Archivist' &&
+  gm.guides[0].steps.map(s => s.heading).join('|') === ARCH && gm.guides[0].steps[3].target === 'item-more' && gm.guides[0].steps[4].action === 'open:item-menu', gm.guides);
 const ga = api('me', { token: adm.token }).data.guides;
-check('an admin: all six, the last marked for admins', ga[0].steps.length === 6 && ga[0].steps[5].who === 'admin' && ga[0].steps[5].heading === 'Editing this guide', ga);
-gTab()[2][4] = 'Changed by hand.';
+check('an admin: all nine, the last marked for admins', ga[0].steps.length === 9 && ga[0].steps[8].who === 'admin' && ga[0].steps[8].heading === 'Editing this guide', ga);
+let gs = api('guideSeen', { token: ana, guide: 'Archivist', version: 1, outcome: 'Skipped' });
+check('skipped: kept as Skipped for version 1, and the guide says so', gs.ok && gs.data.guides[0].seen === 1 && gs.data.guides[0].outcome === 'Skipped' &&
+  vTab().length === 2 && vTab()[1][1] === 'Archivist' && vTab()[1][2] === 1 && vTab()[1][3] === 'Skipped', vTab());
+gs = api('guideSeen', { token: ana, guide: 'Archivist', version: 1, outcome: 'Finished' });
+check('then finished: the same row, changed in place to Finished', gs.data.guides[0].outcome === 'Finished' && vTab().length === 2 && vTab()[1][3] === 'Finished', vTab());
+gs = api('guideSeen', { token: ana, guide: 'Archivist', version: 1, outcome: 'Skipped' });
+check('replayed and closed early: still Finished', gs.data.guides[0].outcome === 'Finished' && vTab()[1][3] === 'Finished', vTab());
+check('signed out: marking a guide seen asks you to sign in', /Sign in/.test(api('guideSeen', { guide: 'Archivist', version: 1, outcome: 'Finished' }).error), null);
+const gWas2 = gTab()[2][4]; gTab()[2][4] = 'Changed by hand.';
+gTab()[1][7] = 2;   // Version raised on one row: the guide is version 2, which she hasn't seen
 gTab().push(['Archivist', 'Archivist', 1.5, 'Before you start', 'Sign in on your phone.']);
 gTab().push(['Members', 'Member', 1, 'Welcome', 'Read the items.\n- one\n- two']);
 gTab().push(['Members', 'Member', 2, '', '']);   // an empty step is left out
 gm = api('me', { token: ana }).data;
-check('edited in the Sheet: the new words, a new step in its Step order, and a members\' guide, its empty step left out',
-  gm.guides.map(x => x.name).join() === 'Archivist,Members' && gm.guides[0].steps[1].heading === 'Before you start' &&
-  gm.guides[0].steps[2].text === 'Changed by hand.' && gm.guides[1].steps.length === 1, gm.guides);
+check('edited in the Sheet: the new words, a new step in its Step order, the version raised to 2 (seen 1), and a members\' guide with no version, its empty step left out',
+  gm.guides.map(x => x.name).join() === 'Archivist,Members' && gm.guides[0].steps[1].heading === 'Before you start' && gm.guides[0].steps[2].text === 'Changed by hand.' &&
+  gm.guides[0].version === 2 && gm.guides[0].seen === 1 && gm.guides[1].steps.length === 1 && gm.guides[1].version === 0, gm.guides);
 acct()[3] = 'Member';
 gm = api('me', { token: ana }).data;
 check('a member again: only the members\' guide', gm.guides.length === 1 && gm.guides[0].name === 'Members', gm.guides);
 check('signed out: no guides', api('me', {}).data.guides.length === 0, null);
-gTab().splice(7);   // back to the six written at first
+gTab().splice(10); gTab()[2][4] = gWas2; gTab()[1][7] = 1; vTab().splice(1);   // back as written at first, nobody seen
 
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
@@ -395,7 +408,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 13, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 14, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

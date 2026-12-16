@@ -176,6 +176,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('#si-name-row:not([hidden])');
     await pg.fill('#si-name', 'MCEW Admin'); await pg.click('#si-go');
     await pg.waitForSelector('#signin', { state: 'hidden' });
+    // The Archivist guide's tour starts by itself for an admin too, the first time (|S9-U31): all nine steps. ✕ closes it, kept as skipped.
+    await pg.waitForSelector('#tour .tour-card h2');
+    check('an admin\'s first sign-in: the Archivist guide\'s tour starts by itself, 1 of 9, in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 9' &&
+      await pg.evaluate(() => document.getElementById('tour').classList.contains('centred')), await pg.textContent('#tour .tour-count'));
+    await pg.click('#tour .tour-x');
+    await pg.waitForFunction(() => !document.getElementById('tour'));
+    const views = () => Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets['Guide views'].data;
+    await pg.waitForFunction(() => true);
+    check('…✕ closes it, kept as Skipped for version 1', views().length === 2 && views()[1][1] === 'Archivist' && views()[1][3] === 'Skipped', views());
     check('an admin: "· admin", with Invite and Sign out at the top', /MCEW Admin · admin\s*Invite\s*Sign out/.test(await pg.textContent('#who')), await pg.textContent('#who'));
     await pg.click('.grid .chip.cc');
     await pg.waitForSelector(it7 + ' .talk');
@@ -508,6 +517,20 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
 
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'owner@example.org');
+    // Preview as an archivist (|M1794): the guide's page, for an admin, with its list of spots and actions.
+    await pg.goto(SITE + '#/guide/Archivist');
+    await pg.waitForSelector('.guide-step');
+    check('an admin, the guide\'s page: Take the tour, Take it as an archivist, the version, and the spots and actions for the Guides tab, nine steps',
+      (await pg.$$eval('.guide .btn', bs => bs.map(b => b.textContent).join('|'))) === 'Take the tour|Take it as an archivist' && /^Version 1:/.test(await pg.textContent('.guide p.muted')) &&
+      /item-more: An item's ⋯/.test(await pg.textContent('.guide-ref')) && /open:note-box/.test(await pg.textContent('.guide-ref')) && (await pg.$$('.guide-step')).length === 9, null);
+    const viewsBefore = JSON.stringify(Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets['Guide views'].data);
+    await pg.click('.guide .btn >> text=Take it as an archivist');
+    await pg.waitForFunction(() => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy'); });
+    check('…Take it as an archivist: the tour as an archivist has it, eight steps', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 8', await pg.textContent('#tour .tour-count'));
+    await pg.click('#tour .tour-x');
+    await pg.waitForFunction(() => !document.getElementById('tour'));
+    await pg.waitForFunction(() => true);
+    check('…and a preview isn\'t kept as seen', JSON.stringify(Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets['Guide views'].data) === viewsBefore, null);
     await pg.goto(SITE + '#/documents');
     await pg.waitForSelector('.doc.waiting');
     check('the Library, for an admin: one waiting for approval, and the steps for a file over 20 MB', /Waiting for approval \(1\)/.test(await pg.textContent('#view')) &&
@@ -607,7 +630,51 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Archivist';
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
-    // The Archivist guide (|S9-U31): a pill under the calendar, its words from the Guides tab, which an admin edits by hand.
+    // The Archivist guide's tour (|S9-U31, Coalition Builder's pattern from MoCiSN, |M1794): it starts by itself the first time she has the role.
+    const tourStep = async n => { await pg.waitForFunction(n => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy') && t.querySelector('.tour-count').textContent.endsWith(' ' + n + ' / 8'); }, n); await pg.waitForTimeout(150); };
+    const onSpot = name => pg.evaluate(name => {
+      const t = document.getElementById('tour'), h = t.querySelector('.tour-hole').getBoundingClientRect(), c = t.querySelector('.tour-card').getBoundingClientRect();
+      const s = [...document.querySelectorAll('[data-guide="' + name + '"]')].find(e => { const r = e.getBoundingClientRect(); return r.width || r.height; });
+      const r = s && s.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+      return { head: t.querySelector('h2').textContent, on: !!r && !t.classList.contains('centred') && Math.abs(h.left - (r.left - 6)) < 2 && Math.abs(h.top - (r.top - 6)) < 2 && Math.abs(h.width - (r.width + 12)) < 2,
+        cardIn: c.left >= 0 && c.right <= vw && c.top >= 0 && c.bottom <= innerHeight, hash: location.hash };
+    }, name);
+    const tourNext = async n => { await pg.click('#tour .tour-row .primary'); await tourStep(n); };
+    await tourStep(1);
+    check('an archivist\'s first sign-in: the Archivist guide\'s tour starts by itself, eight steps, the first in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 8' &&
+      (await pg.textContent('#tour h2')) === 'Welcome, archivist' && await pg.evaluate(() => document.getElementById('tour').classList.contains('centred')) && (await pg.textContent('#tour .tour-row')) === 'SkipNext', null);
+    await tourNext(2);
+    let at = await onSpot('guide-pill');
+    check('Next: "This guide, any time", the spotlight on her Archivist guide pill', at.head === 'This guide, any time' && at.on && at.cardIn, at);
+    await tourNext(3);
+    at = await onSpot('item');
+    check('…"An agenda item": it opens the latest meeting with an agenda, the spotlight on its first item', at.head === 'An agenda item' && at.on && /^#\/m\//.test(at.hash), at);
+    await tourNext(4);
+    at = await onSpot('item-more');
+    check('…"Your tools": on the item\'s ⋯', at.head === 'Your tools' && at.on && at.cardIn, at);
+    await tourNext(5);
+    at = await onSpot('menu-result');
+    check('…"Record a result": ⋯ opened, the spotlight on Record result, the card on screen', at.head === 'Record a result' && at.on && at.cardIn && (await pg.$$('#tour li')).length === 2, at);
+    await tourNext(6);
+    at = await onSpot('menu-live');
+    check('…"Report live": on Report live, the menu still open', at.head === 'Report live' && at.on, at);
+    await tourNext(7);
+    at = await onSpot('live-time');
+    check('…"A note\'s day and time": the note box opened, the spotlight on its day and time', at.head === 'A note\'s day and time' && at.on && at.cardIn, at);
+    await shot(pg, '23-tour');
+    await tourNext(8);
+    check('…the last step says Done, and Back goes back', (await pg.textContent('#tour h2')) === 'Change or remove a note' && (await pg.textContent('#tour .tour-row')) === 'BackDone', null);
+    await pg.click('#tour .tour-row .btn:not(.primary)'); await tourStep(7);
+    await tourNext(8);
+    await pg.click('#tour .tour-row .primary');
+    await pg.waitForFunction(() => !document.getElementById('tour'));
+    await pg.waitForFunction(() => true);
+    const anaId = accounts.find(r => r[1] === 'ana@example.org')[0];
+    check('Done: the tour closes, the note box it opened closes, and she\'s kept as Finished for version 1', !(await pg.$('[data-guide="live-cancel"]')) &&
+      views().some(r => r[0] === anaId && r[1] === 'Archivist' && r[2] === 1 && r[3] === 'Finished'), views());
+    await pg.reload(); await pg.waitForSelector(it7 + ' .talk'); await pg.waitForTimeout(1200);
+    check('…and on a reload it doesn\'t start again', !(await pg.$('#tour')), null);
+    // The Archivist guide's page: a pill under the calendar, Take the tour, and its steps to read, from the Guides tab.
     await pg.goto(SITE + '#/');
     await pg.waitForSelector('#pills .guide-chip');
     check('an archivist: "Archivist guide" among the pills, after the watersheds and the Documents library (|S9-U31)',
@@ -615,9 +682,16 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#pills .guide-chip');
     await pg.waitForSelector('.guide-step');
     const gSteps = await pg.$$eval('.guide-step', cs => cs.map(c => [c.querySelector('h2').textContent, c.querySelectorAll('li').length]));
-    check('…it opens the guide: its five steps in order, without the admins\' step, and Record result\'s three points as a list',
-      gSteps.map(x => x[0]).join('|') === '1. What an archivist does|2. Record a result|3. Report live|4. A note\'s day and time|5. Change or remove a note' && gSteps[1][1] === 3 &&
-      (await pg.textContent('#view h1')) === 'Archivist guide' && (await pg.evaluate(() => location.hash)) === '#/guide/Archivist', gSteps);
+    check('…its page: Take the tour, its eight steps to read, without the admins\' step or their list of spots',
+      gSteps.length === 8 && gSteps[0][0] === '1. Welcome, archivist' && gSteps[4][0] === '5. Record a result' && gSteps[4][1] === 2 && !(await pg.$('.guide-ref')) &&
+      (await pg.$$eval('.guide .btn', bs => bs.map(b => b.textContent).join('|'))) === 'Take the tour' && (await pg.evaluate(() => location.hash)) === '#/guide/Archivist', gSteps);
+    await pg.click('.guide .btn >> text=Take the tour');
+    await tourStep(1);
+    await pg.keyboard.press('Escape');
+    await pg.waitForFunction(() => !document.getElementById('tour'));
+    await pg.waitForFunction(() => true);
+    check('…Take the tour replays it; Escape closes it, and Finished stands', views().find(r => r[0] === anaId)[3] === 'Finished', views());
+    await pg.goto(SITE + '#/guide/Archivist'); await pg.waitForSelector('.guide-step');
     check('on a phone, the guide doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await shot(pg, '22-guide');
     const gRows = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Guides.data, gWas = gRows.find(r => r[3] === 'Report live')[4];

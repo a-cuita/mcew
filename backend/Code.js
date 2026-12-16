@@ -36,17 +36,25 @@ var TAB = {
   // A note removed stays in the Sheet, marked Removed.
   live: { name: 'Live', head: ['Note ID', 'Item', 'Account ID', 'Text', 'Created', 'Updated', 'Removed'] },
   // Guides (|S9-U31, Dec 16, 2026): kept in the Sheet, edited by an admin by hand, so a guide's words change with no new code.
-  // A row is one step; Who says who sees it: Archivist (archivists and admins), Member (anyone signed in) or Admin.
-  guides: { name: 'Guides', head: ['Guide', 'Who', 'Step', 'Heading', 'Text'] }
+  // A row is one step of a tour over the real screens (Coalition Builder's pattern from MoCiSN, |M1794).
+  // Who: Archivist (archivists and admins), Member (anyone signed in) or Admin. Target: a named spot on the page to point at
+  // (blank, or not found: the step shows in the middle). Action: what the page opens first. Version: the guide's highest;
+  // raised, the guide starts by itself once more for everyone who may read it. Blank: it starts only when asked.
+  guides: { name: 'Guides', head: ['Guide', 'Who', 'Step', 'Heading', 'Text', 'Target', 'Action', 'Version'] },
+  // Who has seen which version of a guide, and whether they finished it or skipped it (|M1794): one row per person, guide and version.
+  guideViews: { name: 'Guide views', head: ['Account ID', 'Guide', 'Version', 'Outcome', 'At'] }
 };
 // The Guides tab's first rows, written once, when the tab is made. After that, the Sheet's rows are the guide.
 var GUIDE_SEED = [
-  ['Archivist', 'Archivist', 1, 'What an archivist does', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item, in its red Reporting live section; signed out, nothing of it shows.\nYou have no hourly limit on comments or notes.'],
-  ['Archivist', 'Archivist', 2, 'Record a result', 'On an item, tap ⋯, then Record result.\n- Pick the result: Approved, Denied, Held over, Withdrawn, Public hearing only or No action.\n- Pick the vote: Unanimous, Counted (for, against and abstaining) or No vote.\n- Press Save. It shows on the item\'s top line for everyone.\nTo change it later, tap ⋯, then Change result.'],
-  ['Archivist', 'Archivist', 3, 'Report live', 'On an item, tap ⋯, then Report live, or press Add a note in its Reporting live section. Type what was said and press Post. The box stays open for the next note.'],
-  ['Archivist', 'Archivist', 4, 'A note\'s day and time', 'Each note has a day and a time, filled with now. For a note written after the fact, set them to when it happened: the next note keeps them, so notes from one meeting go in one after another. Notes show in the order they happened.'],
-  ['Archivist', 'Archivist', 5, 'Change or remove a note', 'Under a note, press Change to fix its words or its time, then Save. Or press Remove, then OK: a removed note stays in the community Sheet, marked Removed.'],
-  ['Archivist', 'Admin', 6, 'Editing this guide', 'This guide is the Guides tab in the community Sheet, one row for each step, shown in Step order. Who says who sees a step: Archivist (archivists and admins), Member (anyone signed in) or Admin. A new name in Guide makes a new guide, with its own button under the calendar.']
+  ['Archivist', 'Archivist', 1, 'Welcome, archivist', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item; signed out, nothing of it shows. You have no hourly limit on comments or notes.\nThis tour shows you where everything is.', '', 'open:calendar', 1],
+  ['Archivist', 'Archivist', 2, 'This guide, any time', 'Your Archivist guide is here, under the calendar. Open it to read the steps again or take the tour again.', 'guide-pill', 'open:calendar', 1],
+  ['Archivist', 'Archivist', 3, 'An agenda item', 'At a meeting, open it from the calendar. Each agenda item has a card of its own.', 'item', 'open:meeting', 1],
+  ['Archivist', 'Archivist', 4, 'Your tools', 'Your tools for an item are in ⋯, in its corner.', 'item-more', 'open:meeting', 1],
+  ['Archivist', 'Archivist', 5, 'Record a result', 'Pick the result and the vote, then Save.\n- Results: Approved, Denied, Held over, Withdrawn, Public hearing only or No action.\n- Votes: Unanimous, Counted (for, against and abstaining) or No vote.\nIt shows on the item for everyone. After that, ⋯ says Change result.', 'menu-result', 'open:item-menu', 1],
+  ['Archivist', 'Archivist', 6, 'Report live', 'Opens the item\'s Reporting live section, with a box for your note. Type what was said and press Post; the box stays open for the next.', 'menu-live', 'open:item-menu', 1],
+  ['Archivist', 'Archivist', 7, 'A note\'s day and time', 'Each note has a day and a time, filled with now. For a note written after the fact, set them to when it happened: the next note keeps them. Notes show in the order they happened.', 'live-time', 'open:note-box', 1],
+  ['Archivist', 'Archivist', 8, 'Change or remove a note', 'Under a note, press Change to fix its words or its time, or Remove, then OK. A removed note stays in the community Sheet, marked Removed.', 'live-change', 'open:meeting', 1],
+  ['Archivist', 'Admin', 9, 'Editing this guide', 'This guide is the Guides tab in the community Sheet, one row for each step, in Step order. Who: Archivist, Member or Admin. Target: a spot to point at, from the list on the guide\'s page. Action: what to open first. Version: raise it, and everyone who may read the guide is shown it again. A new name in Guide makes a new guide.', '', 'open:calendar', 1]
 ];
 TAB.guides.seed = GUIDE_SEED;
 // What a meeting can do with an item, as an archivist picks it.
@@ -130,7 +138,8 @@ var ACTIONS = {
   result: result_,
   addLive: addLive_,
   editLive: editLive_,
-  removeLive: removeLive_
+  removeLive: removeLive_,
+  guideSeen: guideSeen_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -384,20 +393,44 @@ function mail_(to, subject, body) {
   Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
 }
 function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a), guides: a ? guidesFor_(a) : [] }; }
-// The guides someone may read, from the Guides tab (|S9-U31): each with its steps in Step order, and who each step is for,
-// so an admin viewing as a member sees only a member's steps. The tab is made with GUIDE_SEED the first time (tab_).
+// The guides someone may read, from the Guides tab (|S9-U31): each with its version, the version this person last saw and how,
+// and its steps in Step order with who each is for, so an admin viewing as a member sees only a member's steps.
+// The tab is made with GUIDE_SEED the first time (tab_).
 function guidesFor_(a) {
   if (!a) return [];
-  var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, order = [];
+  var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, version = {}, order = [];
   rows_(TAB.guides).forEach(function (r) {
     var name = String(r.Guide).trim(), who = String(r.Who || 'Member').trim().toLowerCase(), text = String(r.Text || '').trim();
-    if (!name || !sees[who] || !(String(r.Heading || '').trim() || text)) return;
+    if (!name) return;
+    version[name] = Math.max(version[name] || 0, Number(r.Version) || 0);
+    if (!sees[who] || !(String(r.Heading || '').trim() || text)) return;
     if (!by[name]) { by[name] = []; order.push(name); }
-    by[name].push({ who: who, step: Number(r.Step) || 0, row: r._row, heading: String(r.Heading || '').trim(), text: text });
+    by[name].push({ who: who, step: Number(r.Step) || 0, row: r._row, heading: String(r.Heading || '').trim(), text: text,
+      target: String(r.Target || '').trim(), action: String(r.Action || '').trim() });
+  });
+  var seen = {};
+  rows_(TAB.guideViews).forEach(function (r) {
+    if (r['Account ID'] !== a['Account ID']) return;
+    var g = String(r.Guide), v = Number(r.Version) || 0;
+    if (!seen[g] || v >= seen[g].version) seen[g] = { version: v, outcome: String(r.Outcome) };
   });
   return order.map(function (name) {
     var steps = by[name].sort(function (x, y) { return x.step - y.step || x.row - y.row; });
-    return { name: name, steps: steps.map(function (s) { return { who: s.who, heading: s.heading, text: s.text }; }) };
+    return { name: name, version: version[name], seen: seen[name] ? seen[name].version : 0, outcome: seen[name] ? seen[name].outcome : '',
+      steps: steps.map(function (s) { return { who: s.who, heading: s.heading, text: s.text, target: s.target, action: s.action }; }) };
+  });
+}
+// A guide seen (|M1794): finished, or skipped (✕ or Skip), kept apart. One row per person, guide and version, changed in place.
+function guideSeen_(req) {
+  return withLock_(function () {
+    var a = accountOf_(req.token, true);
+    var name = String(req.guide || '').trim(), v = Number(req.version) || 0, outcome = req.outcome === 'Finished' ? 'Finished' : 'Skipped';
+    if (!guidesFor_(a).some(function (g) { return g.name === name; })) throw new Error('There\'s no guide by that name for you.');
+    var had = rows_(TAB.guideViews).filter(function (r) { return r['Account ID'] === a['Account ID'] && String(r.Guide) === name && Number(r.Version) === v; })[0];
+    // Finished stands: a guide finished, then replayed and closed early, stays Finished for that version.
+    if (had) { if (had.Outcome !== 'Finished') { set_(TAB.guideViews, had._row, 'Outcome', outcome); set_(TAB.guideViews, had._row, 'At', new Date()); } }
+    else append_(TAB.guideViews, { 'Account ID': a['Account ID'], Guide: name, Version: v, Outcome: outcome, At: new Date() });
+    return { guides: guidesFor_(a) };
   });
 }
 function signOut_(req) {

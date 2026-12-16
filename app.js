@@ -17,6 +17,8 @@
     return null;
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  // A named spot a guide's step can point at (|S9-U31): the Guides tab's Target column names it; GUIDE_SPOTS lists them all.
+  function spotted(e, name) { e.setAttribute('data-guide', name); return e; }
   function button(label, cls, go) { var b = el('button', 'btn ' + (cls || ''), label); b.type = 'button'; b.addEventListener('click', go); return b; }
   // A press that waits on the backend shows it at once (|C1294): the button says what it's doing and
   // can't be pressed twice, and a notice says when it's done, or what went wrong.
@@ -110,7 +112,7 @@
       w.appendChild(button('Sign in', 'small primary', openSignIn));
     }
   }
-  function signedOut() { state.token = ''; state.me = null; state.guides = null; store('del', 'mcew-token'); drawWho(); }
+  function signedOut() { state.token = ''; state.me = null; state.guides = null; store('del', 'mcew-token'); endTour(true); drawWho(); }
   var si = { step: 'email', after: null };
   function openSignIn(after) {
     si.step = 'email'; si.after = typeof after === 'function' ? after : null;
@@ -151,6 +153,7 @@
       state.token = d.token; state.me = d.me; state.guides = d.guides || []; store('set', 'mcew-token', d.token);
       closeSignIn(); drawWho();
       if (si.after) si.after(); else route();
+      autoTour();
     }, function (err) { $('si-err').textContent = err.message; }).then(done);
   });
   document.addEventListener('keydown', function (e) {
@@ -192,18 +195,39 @@
   }
   function drawPills(foot) {
     foot.textContent = '';
-    var go = el('a', 'chip-link', 'Explore Montgomery Area Watersheds');
+    var go = spotted(el('a', 'chip-link', 'Explore Montgomery Area Watersheds'), 'watersheds-pill');
     go.href = '#/watersheds';
     foot.appendChild(go);
-    if (state.token) { var lib = el('a', 'chip-link docs-chip', 'Documents library'); lib.href = '#/documents'; foot.appendChild(lib); }
+    if (state.token) { var lib = spotted(el('a', 'chip-link docs-chip', 'Documents library'), 'documents-pill'); lib.href = '#/documents'; foot.appendChild(lib); }
     (state.token ? state.guides || [] : []).forEach(function (g) {
       if (!guideSteps(g).length) return;
-      var a = el('a', 'chip-link guide-chip', g.name + ' guide');
+      var a = spotted(el('a', 'chip-link guide-chip', g.name + ' guide'), 'guide-pill');
       a.href = '#/guide/' + encodeURIComponent(g.name);
       foot.appendChild(a);
     });
   }
-  // A guide's page: its steps from the Guides tab, in order. A line starting "- " is a point in a list.
+  // A step's words: a line starting "- " is a point in a list; nothing from the Sheet is read as HTML.
+  function guideText(box, text) {
+    var list = null;
+    String(text || '').split('\n').forEach(function (line) {
+      line = line.trim();
+      if (!line) { list = null; return; }
+      if (/^[-•] /.test(line)) {
+        if (!list) { list = el('ul'); box.appendChild(list); }
+        list.appendChild(el('li', null, line.slice(2)));
+      } else { list = null; box.appendChild(el('p', null, line)); }
+    });
+  }
+  // The named spots and actions a guide's row may use (|M1794): the list on the guide's page, for an admin.
+  var GUIDE_SPOTS = [['calendar', 'The calendar'], ['pills', 'The pills under the calendar'], ['guide-pill', 'A guide\'s pill'],
+    ['documents-pill', 'Documents library'], ['watersheds-pill', 'Explore Montgomery Area Watersheds'], ['coming-up', 'Coming up'],
+    ['account', 'Your name and Sign out, at the top'], ['item', 'An agenda item\'s card'], ['item-result', 'An item\'s result'],
+    ['item-map', 'An item\'s 🗺️'], ['item-more', 'An item\'s ⋯'], ['menu-result', 'Record result, in ⋯'], ['menu-live', 'Report live, in ⋯'],
+    ['live', 'An item\'s Reporting live section'], ['live-note', 'A note'], ['live-add', 'Add a note'], ['live-time', 'A note\'s day and time'],
+    ['live-post', 'Post'], ['live-change', 'Change, under a note'], ['live-remove', 'Remove, under a note']];
+  var GUIDE_ACTIONS = [['open:calendar', 'The calendar'], ['open:meeting', 'The latest meeting with an agenda'],
+    ['open:item-menu', 'The first item\'s ⋯'], ['open:note-box', 'The first item\'s box for a note']];
+  // A guide's page: Take the tour, then its steps to read, in order.
   function drawGuide(name) {
     var v = $('view');
     v.textContent = '';
@@ -217,19 +241,163 @@
       head.appendChild(el('p', 'muted', !state.token ? 'Sign in to read this guide.' : state.guides ? 'There\'s no guide by that name for you.' : 'Loading the guide…'));
       return;
     }
+    var row = el('div', 'row');
+    row.appendChild(button('Take the tour', 'primary', function () { startTour(g); }));
+    // Preview as an archivist (|M1794): the tour without the admins' steps, not recorded as seen.
+    if (isAdmin() && g.steps.some(function (s) { return s.who === 'archivist'; })) row.appendChild(button('Take it as an archivist', '', function () { startTour(g, { asArchivist: true }); }));
+    head.appendChild(row);
+    if (isAdmin()) {
+      head.appendChild(el('p', 'muted', g.version ? 'Version ' + g.version + ': it starts by itself once for each person who may read it and hasn\'t seen this version. Raise Version in the Guides tab to show it to everyone again.'
+        : 'No version: it starts only when someone opens it here. Give it a Version in the Guides tab to start it by itself.'));
+      var ref = el('details', 'guide-ref');
+      ref.appendChild(el('summary', null, 'Spots and actions for the Guides tab'));
+      var sp = el('ul');
+      GUIDE_SPOTS.forEach(function (x) { sp.appendChild(el('li', null, x[0] + ': ' + x[1])); });
+      ref.appendChild(el('p', null, 'Target, one of these (or two with | between, the first found is used):'));
+      ref.appendChild(sp);
+      var ac = el('ul');
+      GUIDE_ACTIONS.forEach(function (x) { ac.appendChild(el('li', null, x[0] + ': ' + x[1])); });
+      ref.appendChild(el('p', null, 'Action, what opens before the step:'));
+      ref.appendChild(ac);
+      head.appendChild(ref);
+    }
     steps.forEach(function (s, i) {
-      var c = el('section', 'card guide-step'), list = null;
+      var c = el('section', 'card guide-step');
       if (s.heading) c.appendChild(el('h2', null, (i + 1) + '. ' + s.heading));
-      s.text.split('\n').forEach(function (line) {
-        line = line.trim();
-        if (!line) { list = null; return; }
-        if (/^[-•] /.test(line)) {
-          if (!list) { list = el('ul'); c.appendChild(list); }
-          list.appendChild(el('li', null, line.slice(2)));
-        } else { list = null; c.appendChild(el('p', null, line)); }
-      });
+      guideText(c, s.text);
       v.appendChild(c);
     });
+  }
+
+  /* ── Guided tours (|S9-U31): Coalition Builder's pattern from MoCiSN (|M1794). The page dims, a spotlight sits on the real
+     control the step names, and a card says what it's for. A step whose spot isn't on the screen shows in the middle. ── */
+  var tour = null;
+  // The first spot by that name that's on the page and has a size; "a|b" tries a, then b.
+  function spot(name) {
+    var names = String(name || '').split('|');
+    for (var i = 0; i < names.length; i++) {
+      var n = names[i].trim().replace(/[^a-z0-9-]/gi, '');
+      if (!n) continue;
+      var all = document.querySelectorAll('[data-guide="' + n + '"]');
+      for (var j = 0; j < all.length; j++) { var r = all[j].getBoundingClientRect(); if (r.width || r.height) return all[j]; }
+    }
+    return null;
+  }
+  function waitFor(test, ms) {
+    return new Promise(function (ok) { var t0 = Date.now(); (function poll() { var v = test(); if (v || Date.now() - t0 >= ms) ok(v); else setTimeout(poll, 100); })(); });
+  }
+  // The latest meeting with an agenda, today's or before; or else the next.
+  function latestMeeting() {
+    var today = iso(new Date()), ms = (state.meetings || []).filter(function (x) { return x.body !== 'Event' && x.items > 0; });
+    var past = ms.filter(function (x) { return x.date <= today; });
+    return past.length ? past[past.length - 1] : ms[0] || null;
+  }
+  function tourAction(action) {
+    var a = String(action || '').trim();
+    if (a === 'open:calendar') {
+      if (!spot('calendar')) location.hash = '#/';
+      return waitFor(function () { return spot('calendar'); }, 6000);
+    }
+    if (a !== 'open:meeting' && a !== 'open:item-menu' && a !== 'open:note-box') return Promise.resolve();
+    var ready = spot('item') ? Promise.resolve() : (state.meetings ? Promise.resolve() : api('meetings').then(function (d) { state.meetings = d.meetings; }))
+      .then(function () { var m = latestMeeting(); if (m) location.hash = hrefOf(m); return waitFor(function () { return spot('item'); }, 8000); });
+    return ready.then(function () {
+      if (a === 'open:meeting') { closeMenus(); return; }
+      if (a === 'open:note-box' && spot('live-time')) return;
+      var more = spot('item-more');
+      if (more && more.getAttribute('aria-expanded') !== 'true') more.click();
+      if (a === 'open:note-box') {
+        var rl = spot('menu-live');
+        if (rl) { rl.click(); if (tour) tour.openedBox = true; }
+        return waitFor(function () { return spot('live-time'); }, 1500);
+      }
+    });
+  }
+  function startTour(g, opts) {
+    endTour(true);
+    var asArch = !!(opts && opts.asArchivist);
+    var steps = asArch ? g.steps.filter(function (s) { return s.who !== 'admin'; }) : guideSteps(g);
+    if (!steps.length) return;
+    var root = el('div', 'tour'), hole = el('div', 'tour-hole'), card = el('div', 'tour-card');
+    root.id = 'tour';
+    card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', g.name + ' guide');
+    root.appendChild(hole); root.appendChild(card);
+    root.addEventListener('click', function (e) { e.stopPropagation(); });   // the page's own taps (a menu closing) wait for the tour
+    document.body.appendChild(root);
+    tour = { g: g, steps: steps, i: 0, record: !asArch, openedBox: false, el: root, hole: hole, card: card, target: null, n: 0 };
+    showStep();
+  }
+  function showStep() {
+    var t = tour;
+    if (!t) return;
+    var s = t.steps[t.i], n = ++t.n;
+    t.el.classList.add('busy');
+    tourAction(s.action).then(function () { return s.target ? waitFor(function () { return spot(s.target); }, 1500) : null; }).then(function (target) {
+      if (tour !== t || t.n !== n) return;
+      t.target = target || null;
+      if (target) target.scrollIntoView({ block: 'center' });
+      drawStep(s);
+      t.el.classList.remove('busy');
+      placeTour();
+      setTimeout(placeTour, 80);
+    });
+  }
+  function drawStep(s) {
+    var t = tour, c = t.card, last = t.i === t.steps.length - 1;
+    c.textContent = '';
+    var x = button('✕', 'small tour-x', function () { endTour(false, 'Skipped'); });
+    x.setAttribute('aria-label', 'Close the guide');
+    c.appendChild(x);
+    c.appendChild(el('p', 'tour-count', t.g.name + ' guide · ' + (t.i + 1) + ' / ' + t.steps.length));
+    if (s.heading) c.appendChild(el('h2', null, s.heading));
+    guideText(c, s.text);
+    var row = el('div', 'tour-row');
+    row.appendChild(t.i ? button('Back', 'small', function () { t.i--; showStep(); }) : button('Skip', 'small', function () { endTour(false, 'Skipped'); }));
+    var next = button(last ? 'Done' : 'Next', 'small primary', function () { if (last) endTour(false, 'Finished'); else { t.i++; showStep(); } });
+    row.appendChild(next);
+    c.appendChild(row);
+    try { next.focus({ preventScroll: true }); } catch (e) { next.focus(); }
+  }
+  function placeTour() {
+    var t = tour;
+    if (!t) return;
+    var vw = document.documentElement.clientWidth, vh = window.innerHeight, card = t.card, hole = t.hole;
+    var r = t.target && document.contains(t.target) ? t.target.getBoundingClientRect() : null;
+    t.el.classList.toggle('centred', !r);
+    if (r) { hole.style.left = (r.left - 6) + 'px'; hole.style.top = (r.top - 6) + 'px'; hole.style.width = (r.width + 12) + 'px'; hole.style.height = (r.height + 12) + 'px'; }
+    var cw = card.offsetWidth, ch = card.offsetHeight, left, top;
+    if (!r) { left = (vw - cw) / 2; top = Math.max(12, (vh - ch) / 2); }
+    else {
+      left = Math.min(Math.max(12, r.left + r.width / 2 - cw / 2), vw - cw - 12);
+      top = r.bottom + 14;
+      if (top + ch > vh - 12) top = r.top - ch - 14;
+      if (top < 12) top = Math.max(12, vh - ch - 12);
+    }
+    card.style.left = Math.round(left) + 'px'; card.style.top = Math.round(top) + 'px';
+  }
+  window.addEventListener('resize', placeTour);
+  window.addEventListener('scroll', placeTour, true);
+  document.addEventListener('keydown', function (e) {
+    if (!tour) return;
+    if (e.key === 'Escape') endTour(false, 'Skipped');
+  });
+  // Ends the tour. Finished or skipped is kept for this person and this version (|M1794), so it doesn't start by itself again.
+  function endTour(quiet, outcome) {
+    var t = tour;
+    if (!t) return;
+    tour = null;
+    t.el.remove();
+    closeMenus();
+    if (t.openedBox) { var cancel = spot('live-cancel'); if (cancel) cancel.click(); }
+    if (quiet || !t.record || !t.g.version) return;
+    t.g.seen = t.g.version; t.g.outcome = outcome;
+    api('guideSeen', { guide: t.g.name, version: t.g.version, outcome: outcome }).then(function (d) { if (d && d.guides) state.guides = d.guides; }, function () {});
+  }
+  // A guide with a version this person hasn't seen starts by itself, once (|M1794): an archivist's the first time they have the role.
+  function autoTour() {
+    if (tour || !state.token || !state.guides) return;
+    var g = state.guides.filter(function (x) { return x.version > 0 && (x.seen || 0) < x.version && guideSteps(x).length; })[0];
+    if (g) setTimeout(function () { if (!tour && state.token) startTour(g); }, 400);
   }
   function drawCalendar() {
     var v = $('view');
@@ -247,10 +415,10 @@
       intro.appendChild(add);
     }
     v.appendChild(intro);
-    var cal = el('section', 'card'), list = el('section', 'card');
+    var cal = spotted(el('section', 'card'), 'calendar'), list = spotted(el('section', 'card'), 'coming-up');
     // The pills, between the calendar and Coming up (|S9-U31, Dec 16): the watershed explorer (|S9-U21), the Documents library
     // for members, and a guide for each one this person may read (the Guides tab in the community Sheet).
-    var foot = el('div', 'explore');
+    var foot = spotted(el('div', 'explore'), 'pills');
     foot.id = 'pills';
     drawPills(foot);
     v.appendChild(cal); v.appendChild(foot); v.appendChild(list);
@@ -367,13 +535,13 @@
     it.mapBtn.setAttribute('aria-label', say); it.mapBtn.title = say;
   }
   function itemCard(it) {
-    var c = el('article', 'card item');
+    var c = spotted(el('article', 'card item'), 'item');
     c.id = 'item-' + it.key.replace(/[^A-Za-z0-9]+/g, '-');
     var top = el('div', 'item-top');
     top.appendChild(el('span', 'num', it.item ? 'Item ' + it.item : 'Item'));
     if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
     // The right of the top line, kept together (|S9-U31): the result, then 🗺️ and ⋯. On a narrow phone it moves down as one, still on the right.
-    var right = el('span', 'item-right'), oc = el('span', 'outcome');
+    var right = el('span', 'item-right'), oc = spotted(el('span', 'outcome'), 'item-result');
     right.appendChild(oc);
     top.appendChild(right);
     showOutcome(oc, it);
@@ -384,7 +552,7 @@
     var live = Array.isArray(it.live) ? liveBox(it) : null;
     var tools = el('span', 'item-tools');
     if (it.pin === 'Approved' || isAdmin()) {
-      it.mapBtn = button('🗺️', 'small map-btn', function () { closeMenus(); openMap(it); });
+      it.mapBtn = spotted(button('🗺️', 'small map-btn', function () { closeMenus(); openMap(it); }), 'item-map');
       mapLabel(it);
       tools.appendChild(it.mapBtn);
     }
@@ -393,22 +561,22 @@
       var anchor = el('span', 'menu-anchor'), menu = el('div', 'menu'); menu.hidden = true;
       menu.setAttribute('role', 'menu');
       var closeMenu = function () { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); };
-      var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
+      var rb = spotted(button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
         closeMenu();
         openResult(it, function (d) {
           it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
           showOutcome(oc, it);
           rb.textContent = it.recorded ? 'Change result' : 'Record result';
         });
-      });
+      }), 'menu-result');
       menu.appendChild(rb);
-      if (live) menu.appendChild(button('Report live', 'small', function () { closeMenu(); live.compose(); }));
+      if (live) menu.appendChild(spotted(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
       [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
-      var more = button('⋯', 'small more', function () {
+      var more = spotted(button('⋯', 'small more', function () {
         var open = menu.hidden;
         closeMenus();
         menu.hidden = !open; more.setAttribute('aria-expanded', String(open));
-      });
+      }), 'item-more');
       more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-haspopup', 'menu');
       anchor.appendChild(more); anchor.appendChild(menu);
       tools.appendChild(anchor);
@@ -1261,7 +1429,7 @@
     return w;
   }
   function liveBox(it) {
-    var box = el('section', 'live'), composing = false, lastWhen = null;   // a time picked by hand stays for the next note
+    var box = spotted(el('section', 'live'), 'live'), composing = false, lastWhen = null;   // a time picked by hand stays for the next note
     box.setAttribute('aria-label', 'Reporting live');
     function draw(focus) {
       box.textContent = '';
@@ -1273,13 +1441,13 @@
       head.appendChild(el('span', null, 'Reporting live'));
       box.appendChild(head);
       notes.forEach(function (n) {
-        var row = el('div', 'live-note');
+        var row = spotted(el('div', 'live-note'), 'live-note');
         row.appendChild(el('div', 'live-meta', liveWhen(n.at, it.date) + (n.by ? ' · ' + n.by : '') + (n.edited ? ' · changed' : '')));
         var words = el('p', 'live-text', n.text);
         row.appendChild(words);
         if (n.mine && may) {
           var acts = el('div', 'c-acts');
-          acts.appendChild(button('Change', 'small link', function () {
+          acts.appendChild(spotted(button('Change', 'small link', function () {
             var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.value = n.text; ta.setAttribute('aria-label', 'Change the note');
             var when = whenBox(n.at), err = el('p', 'err'), row2 = el('div', 'row');
             var save = button('Save', 'small primary', function () {
@@ -1288,31 +1456,31 @@
             row2.appendChild(save); row2.appendChild(button('Cancel', 'small', function () { draw(); }));
             row.replaceChild(ta, words); row.insertBefore(when, ta.nextSibling); acts.replaceWith(row2); row.appendChild(err);
             ta.focus();
-          }));
-          var rm = button('Remove', 'small link', function () {
+          }), 'live-change'));
+          var rm = spotted(button('Remove', 'small link', function () {
             if (!confirm('Remove this note?')) return;
             act(rm, 'Removing…', function () { return api('removeLive', { id: n.id }); }, 'Note removed.').then(function (d) { it.live = d.live; draw(); }, function () {});
-          });
+          }), 'live-remove');
           acts.appendChild(rm);
           row.appendChild(acts);
         }
         box.appendChild(row);
       });
       if (!may) return;
-      if (!composing) { box.appendChild(button('Add a note', 'small', function () { composing = true; draw(true); })); return; }
+      if (!composing) { box.appendChild(spotted(button('Add a note', 'small', function () { composing = true; draw(true); }), 'live-add')); return; }
       var form = el('div', 'composer');
       var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.placeholder = 'What\'s happening at the meeting'; ta.setAttribute('aria-label', 'A note from the meeting');
-      var when = whenBox(lastWhen), err = el('p', 'err'), row = el('div', 'row');
-      var post = button('Post', 'small primary', function () {
+      var when = spotted(whenBox(lastWhen), 'live-time'), err = el('p', 'err'), row = el('div', 'row');
+      var post = spotted(button('Post', 'small primary', function () {
         err.textContent = '';
         var at = when.ms();
         act(post, 'Posting…', function () { return api('addLive', { item: it.key, text: ta.value, at: at }); }, 'Note posted.').then(function (d) {
           lastWhen = when.touched || lastWhen ? at : null;   // a note written after the fact: its day and time stay for the next
           it.live = d.live; draw(true);   // the box stays open for the next note
         }, function (e) { err.textContent = e.message; });
-      });
+      }), 'live-post');
       row.appendChild(post);
-      row.appendChild(button('Cancel', 'small', function () { composing = false; lastWhen = null; draw(); }));
+      row.appendChild(spotted(button('Cancel', 'small', function () { composing = false; lastWhen = null; draw(); }), 'live-cancel'));
       form.appendChild(ta); form.appendChild(when); form.appendChild(row); form.appendChild(err);
       box.appendChild(form);
       if (focus && box.isConnected) ta.focus();
@@ -1529,6 +1697,7 @@
     if (d.me && (d.me.admin || d.me.archivist) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist)) route();
     else if (/^#\/guide\//.test(location.hash)) route();   // a guide opened from a link waits for this answer
     else if ($('pills')) drawPills($('pills'));          // the guides' pills, once it's known which this person reads
+    autoTour();
   }, function () {});
   route();
 })();
