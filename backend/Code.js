@@ -34,8 +34,21 @@ var TAB = {
   results: { name: 'Results', head: ['Item', 'Result', 'Unanimous', 'For', 'Against', 'Abstaining', 'By', 'At'] },
   // Reporting live (Dec 12, 2026): what an archivist records at the meeting, as it happens; members only.
   // A note removed stays in the Sheet, marked Removed.
-  live: { name: 'Live', head: ['Note ID', 'Item', 'Account ID', 'Text', 'Created', 'Updated', 'Removed'] }
+  live: { name: 'Live', head: ['Note ID', 'Item', 'Account ID', 'Text', 'Created', 'Updated', 'Removed'] },
+  // Guides (|S9-U31, Dec 16, 2026): kept in the Sheet, edited by an admin by hand, so a guide's words change with no new code.
+  // A row is one step; Who says who sees it: Archivist (archivists and admins), Member (anyone signed in) or Admin.
+  guides: { name: 'Guides', head: ['Guide', 'Who', 'Step', 'Heading', 'Text'] }
 };
+// The Guides tab's first rows, written once, when the tab is made. After that, the Sheet's rows are the guide.
+var GUIDE_SEED = [
+  ['Archivist', 'Archivist', 1, 'What an archivist does', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item, in its red Reporting live section; signed out, nothing of it shows.\nYou have no hourly limit on comments or notes.'],
+  ['Archivist', 'Archivist', 2, 'Record a result', 'On an item, tap ⋯, then Record result.\n- Pick the result: Approved, Denied, Held over, Withdrawn, Public hearing only or No action.\n- Pick the vote: Unanimous, Counted (for, against and abstaining) or No vote.\n- Press Save. It shows on the item\'s top line for everyone.\nTo change it later, tap ⋯, then Change result.'],
+  ['Archivist', 'Archivist', 3, 'Report live', 'On an item, tap ⋯, then Report live, or press Add a note in its Reporting live section. Type what was said and press Post. The box stays open for the next note.'],
+  ['Archivist', 'Archivist', 4, 'A note\'s day and time', 'Each note has a day and a time, filled with now. For a note written after the fact, set them to when it happened: the next note keeps them, so notes from one meeting go in one after another. Notes show in the order they happened.'],
+  ['Archivist', 'Archivist', 5, 'Change or remove a note', 'Under a note, press Change to fix its words or its time, then Save. Or press Remove, then OK: a removed note stays in the community Sheet, marked Removed.'],
+  ['Archivist', 'Admin', 6, 'Editing this guide', 'This guide is the Guides tab in the community Sheet, one row for each step, shown in Step order. Who says who sees a step: Archivist (archivists and admins), Member (anyone signed in) or Admin. A new name in Guide makes a new guide, with its own button under the calendar.']
+];
+TAB.guides.seed = GUIDE_SEED;
 // What a meeting can do with an item, as an archivist picks it.
 // "Public hearing only" is its own result (your |C1351, Dec 12): No action and No vote stay for the edge cases.
 var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'Public hearing only', 'No action'];
@@ -149,6 +162,7 @@ function tab_(ss, t) {
     sh = ss.insertSheet(t.name);
     sh.getRange(1, 1, 1, t.head.length).setValues([t.head]);
     sh.setFrozenRows(1);
+    if (t.seed) sh.getRange(2, 1, t.seed.length, t.head.length).setValues(t.seed);   // a tab's first rows, written once (the Guides tab's)
   }
   return sh;
 }
@@ -355,7 +369,7 @@ function verify_(req) {
     set_(TAB.codes, c._row, 'Expires', new Date(0));   // a code works once
     var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
     append_(TAB.sessions, { 'Token hash': hash_(token), 'Account ID': a['Account ID'], Created: new Date(), 'Last used': new Date() });
-    return { token: token, me: meOut_(a) };
+    return { token: token, me: meOut_(a), guides: guidesFor_(a) };
   });
 }
 // Codes go out from Help A Brother Out's address (LOCAL.SEND_FROM), the way the litter app sends its
@@ -369,7 +383,23 @@ function mail_(to, subject, body) {
     Utilities.base64Encode(body, Utilities.Charset.UTF_8).replace(/(.{76})/g, '$1\r\n'), '']).join('\r\n');
   Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
 }
-function me_(req) { return { me: meOut_(accountOf_(req.token, false)) }; }
+function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a), guides: a ? guidesFor_(a) : [] }; }
+// The guides someone may read, from the Guides tab (|S9-U31): each with its steps in Step order, and who each step is for,
+// so an admin viewing as a member sees only a member's steps. The tab is made with GUIDE_SEED the first time (tab_).
+function guidesFor_(a) {
+  if (!a) return [];
+  var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, order = [];
+  rows_(TAB.guides).forEach(function (r) {
+    var name = String(r.Guide).trim(), who = String(r.Who || 'Member').trim().toLowerCase(), text = String(r.Text || '').trim();
+    if (!name || !sees[who] || !(String(r.Heading || '').trim() || text)) return;
+    if (!by[name]) { by[name] = []; order.push(name); }
+    by[name].push({ who: who, step: Number(r.Step) || 0, row: r._row, heading: String(r.Heading || '').trim(), text: text });
+  });
+  return order.map(function (name) {
+    var steps = by[name].sort(function (x, y) { return x.step - y.step || x.row - y.row; });
+    return { name: name, steps: steps.map(function (s) { return { who: s.who, heading: s.heading, text: s.text }; }) };
+  });
+}
 function signOut_(req) {
   var h = hash_(String(req.token || ''));
   withLock_(function () {

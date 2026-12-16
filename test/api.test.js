@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its twelve tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live', said);
+check('setup makes the community Sheet with its thirteen tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -358,6 +358,33 @@ check('Change moves its time too', lv.data.live.find(n => n.id === back.id).at =
 acct()[3] = 'Member';
 check('a removed note can\'t be changed', api('editLive', { token: adm.token, id: nid, text: 'x' }).error === 'That note isn\'t there now.', null);
 
+// Guides (|S9-U31, Dec 16): the Guides tab, written once with the Archivist guide, then edited by hand in the Sheet.
+const gTab = () => book.sheets.Guides.data;
+check('the Guides tab: its headings, and the Archivist guide\'s six steps, written once', gTab()[0].join() === 'Guide,Who,Step,Heading,Text' &&
+  gTab().length === 7 && gTab().slice(1).every(r => r[0] === 'Archivist'), gTab().length);
+check('sign-in brings the guides with it: an admin\'s, all six steps', adm.guides && adm.guides.length === 1 && adm.guides[0].steps.length === 6, adm.guides);
+let gm = api('me', { token: ana }).data;
+check('a member: no guides', Array.isArray(gm.guides) && gm.guides.length === 0, gm.guides);
+acct()[3] = 'Archivist';
+gm = api('me', { token: ana }).data;
+check('an archivist: the Archivist guide, its five steps in order, without the admins\' step', gm.guides.length === 1 && gm.guides[0].name === 'Archivist' &&
+  gm.guides[0].steps.map(s => s.heading).join('|') === 'What an archivist does|Record a result|Report live|A note\'s day and time|Change or remove a note', gm.guides);
+const ga = api('me', { token: adm.token }).data.guides;
+check('an admin: all six, the last marked for admins', ga[0].steps.length === 6 && ga[0].steps[5].who === 'admin' && ga[0].steps[5].heading === 'Editing this guide', ga);
+gTab()[2][4] = 'Changed by hand.';
+gTab().push(['Archivist', 'Archivist', 1.5, 'Before you start', 'Sign in on your phone.']);
+gTab().push(['Members', 'Member', 1, 'Welcome', 'Read the items.\n- one\n- two']);
+gTab().push(['Members', 'Member', 2, '', '']);   // an empty step is left out
+gm = api('me', { token: ana }).data;
+check('edited in the Sheet: the new words, a new step in its Step order, and a members\' guide, its empty step left out',
+  gm.guides.map(x => x.name).join() === 'Archivist,Members' && gm.guides[0].steps[1].heading === 'Before you start' &&
+  gm.guides[0].steps[2].text === 'Changed by hand.' && gm.guides[1].steps.length === 1, gm.guides);
+acct()[3] = 'Member';
+gm = api('me', { token: ana }).data;
+check('a member again: only the members\' guide', gm.guides.length === 1 && gm.guides[0].name === 'Members', gm.guides);
+check('signed out: no guides', api('me', {}).data.guides.length === 0, null);
+gTab().splice(7);   // back to the six written at first
+
 api('signOut', { token: ana });
 check('signed out: the token no longer works', /Sign in/.test(api('comment', { token: ana, item: key, text: 'x' }).error), null);
 check('a request that isn\'t one: "Unknown request."', api('dropTables').error === 'Unknown request.', null);
@@ -368,7 +395,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 12, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 13, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

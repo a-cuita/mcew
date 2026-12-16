@@ -110,7 +110,7 @@
       w.appendChild(button('Sign in', 'small primary', openSignIn));
     }
   }
-  function signedOut() { state.token = ''; state.me = null; store('del', 'mcew-token'); drawWho(); }
+  function signedOut() { state.token = ''; state.me = null; state.guides = null; store('del', 'mcew-token'); drawWho(); }
   var si = { step: 'email', after: null };
   function openSignIn(after) {
     si.step = 'email'; si.after = typeof after === 'function' ? after : null;
@@ -148,7 +148,7 @@
         $('si-name').focus();
         return;
       }
-      state.token = d.token; state.me = d.me; store('set', 'mcew-token', d.token);
+      state.token = d.token; state.me = d.me; state.guides = d.guides || []; store('set', 'mcew-token', d.token);
       closeSignIn(); drawWho();
       if (si.after) si.after(); else route();
     }, function (err) { $('si-err').textContent = err.message; }).then(done);
@@ -186,6 +186,51 @@
   });
 
   /* ── The calendar ── */
+  // A guide's steps this person may see now (|S9-U31): an admin viewing as a member sees a member's steps only.
+  function guideSteps(g) {
+    return g.steps.filter(function (s) { return s.who === 'member' || (s.who === 'archivist' && canRecord()) || (s.who === 'admin' && isAdmin()); });
+  }
+  function drawPills(foot) {
+    foot.textContent = '';
+    var go = el('a', 'chip-link', 'Explore Montgomery Area Watersheds');
+    go.href = '#/watersheds';
+    foot.appendChild(go);
+    if (state.token) { var lib = el('a', 'chip-link docs-chip', 'Documents library'); lib.href = '#/documents'; foot.appendChild(lib); }
+    (state.token ? state.guides || [] : []).forEach(function (g) {
+      if (!guideSteps(g).length) return;
+      var a = el('a', 'chip-link guide-chip', g.name + ' guide');
+      a.href = '#/guide/' + encodeURIComponent(g.name);
+      foot.appendChild(a);
+    });
+  }
+  // A guide's page: its steps from the Guides tab, in order. A line starting "- " is a point in a list.
+  function drawGuide(name) {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var g = (state.token ? state.guides || [] : []).filter(function (x) { return x.name === name; })[0], steps = g ? guideSteps(g) : [];
+    var head = el('section', 'card guide');
+    head.appendChild(el('h1', null, name + ' guide'));
+    v.appendChild(head);
+    if (!steps.length) {
+      head.appendChild(el('p', 'muted', !state.token ? 'Sign in to read this guide.' : state.guides ? 'There\'s no guide by that name for you.' : 'Loading the guide…'));
+      return;
+    }
+    steps.forEach(function (s, i) {
+      var c = el('section', 'card guide-step'), list = null;
+      if (s.heading) c.appendChild(el('h2', null, (i + 1) + '. ' + s.heading));
+      s.text.split('\n').forEach(function (line) {
+        line = line.trim();
+        if (!line) { list = null; return; }
+        if (/^[-•] /.test(line)) {
+          if (!list) { list = el('ul'); c.appendChild(list); }
+          list.appendChild(el('li', null, line.slice(2)));
+        } else { list = null; c.appendChild(el('p', null, line)); }
+      });
+      v.appendChild(c);
+    });
+  }
   function drawCalendar() {
     var v = $('view');
     v.textContent = '';
@@ -203,13 +248,12 @@
     }
     v.appendChild(intro);
     var cal = el('section', 'card'), list = el('section', 'card');
-    v.appendChild(cal); v.appendChild(list);
-    // At the foot of the page, on its own (|S9-U21): the watershed explorer.
-    var foot = el('div', 'explore'), go = el('a', 'chip-link', 'Explore Montgomery Area Watersheds');
-    go.href = '#/watersheds';
-    foot.appendChild(go);
-    if (state.token) { var lib = el('a', 'chip-link docs-chip', 'Documents library'); lib.href = '#/documents'; foot.appendChild(lib); }
-    v.appendChild(foot);
+    // The pills, between the calendar and Coming up (|S9-U31, Dec 16): the watershed explorer (|S9-U21), the Documents library
+    // for members, and a guide for each one this person may read (the Guides tab in the community Sheet).
+    var foot = el('div', 'explore');
+    foot.id = 'pills';
+    drawPills(foot);
+    v.appendChild(cal); v.appendChild(foot); v.appendChild(list);
     cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
     var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
     got.then(function (ms) {
@@ -315,41 +359,50 @@
       if (found) { found.scrollIntoView({ block: 'start' }); if (!focus.comment) found.classList.add('flash'); }
     }, function (err) { failed(items, err); });
   }
+  // The 🗺️'s words, for a screen reader and a long press; a draft pin, which only an admin sees, says so on the button too.
+  function mapLabel(it) {
+    if (!it.mapBtn) return;
+    var say = it.pin === 'Draft' ? 'Map (not public yet)' : 'Map';
+    it.mapBtn.textContent = it.pin === 'Draft' ? '🗺️ not public yet' : '🗺️';
+    it.mapBtn.setAttribute('aria-label', say); it.mapBtn.title = say;
+  }
   function itemCard(it) {
     var c = el('article', 'card item');
     c.id = 'item-' + it.key.replace(/[^A-Za-z0-9]+/g, '-');
     var top = el('div', 'item-top');
     top.appendChild(el('span', 'num', it.item ? 'Item ' + it.item : 'Item'));
     if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
-    var oc = el('span', 'outcome');
-    top.appendChild(oc);
+    // The right of the top line, kept together (|S9-U31): the result, then 🗺️ and ⋯. On a narrow phone it moves down as one, still on the right.
+    var right = el('span', 'item-right'), oc = el('span', 'outcome');
+    right.appendChild(oc);
+    top.appendChild(right);
     showOutcome(oc, it);
     c.appendChild(top);
-    // ⋯, with Map in it (|S9-P17): for everyone once a pin is approved; for an admin, always. Nothing up front.
-    // For an archivist or an admin, Record result and Report live are in it too (your |C1350, Dec 12).
+    // In the card's corner (|S9-U31, Dec 16): 🗺️, for everyone once a pin is approved and for an admin always, right on the card
+    // so nobody has to find it in a menu; then ⋯, for an archivist or an admin, with Record result and Report live (your |C1350, Dec 12).
     var recorder = canRecord() && !/^ev\|/.test(it.key);
     var live = Array.isArray(it.live) ? liveBox(it) : null;
-    if (it.pin === 'Approved' || isAdmin() || recorder) {
+    var tools = el('span', 'item-tools');
+    if (it.pin === 'Approved' || isAdmin()) {
+      it.mapBtn = button('🗺️', 'small map-btn', function () { closeMenus(); openMap(it); });
+      mapLabel(it);
+      tools.appendChild(it.mapBtn);
+    }
+    if (recorder) {
       // A drop-down from the ⋯ in the card's corner (your |C1372, |C1376, Dec 12), closed by a tap elsewhere or Escape.
       var anchor = el('span', 'menu-anchor'), menu = el('div', 'menu'); menu.hidden = true;
       menu.setAttribute('role', 'menu');
       var closeMenu = function () { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); };
-      if (it.pin === 'Approved' || isAdmin()) {
-        it.mapBtn = button(it.pin === 'Draft' ? 'Map (not public yet)' : 'Map', 'small', function () { closeMenu(); openMap(it); });
-        menu.appendChild(it.mapBtn);
-      }
-      if (recorder) {
-        var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
-          closeMenu();
-          openResult(it, function (d) {
-            it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
-            showOutcome(oc, it);
-            rb.textContent = it.recorded ? 'Change result' : 'Record result';
-          });
+      var rb = button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
+        closeMenu();
+        openResult(it, function (d) {
+          it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
+          showOutcome(oc, it);
+          rb.textContent = it.recorded ? 'Change result' : 'Record result';
         });
-        menu.appendChild(rb);
-        if (live) menu.appendChild(button('Report live', 'small', function () { closeMenu(); live.compose(); }));
-      }
+      });
+      menu.appendChild(rb);
+      if (live) menu.appendChild(button('Report live', 'small', function () { closeMenu(); live.compose(); }));
       [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
       var more = button('⋯', 'small more', function () {
         var open = menu.hidden;
@@ -358,8 +411,9 @@
       });
       more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-haspopup', 'menu');
       anchor.appendChild(more); anchor.appendChild(menu);
-      top.appendChild(anchor);
+      tools.appendChild(anchor);
     }
+    if (tools.children.length) right.appendChild(tools);
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
@@ -548,7 +602,7 @@
     act(b, approve ? 'Approving…' : 'Saving…', function () { return api('savePlace', { item: it.key, lat: at.lat, lng: at.lng, approve: approve }); },
       approve ? 'Approved: everyone can see it now.' : 'Saved: only admins see it.').then(function (d) {
       it.pin = d.state; mapSay(d.state); pinNote(d.state === 'Approved');
-      if (it.mapBtn) it.mapBtn.textContent = d.state === 'Draft' ? 'Map (not public yet)' : 'Map';
+      mapLabel(it);
     }, function () {});
   }
   function closeMap() { $('mapsheet').hidden = true; }
@@ -1454,7 +1508,10 @@
     if (m && m[3]) { try { focus = { item: decodeURIComponent(m[3]), comment: m[4] || '' }; } catch (e) { focus = null; } }
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
     var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
-    if (/^#\/documents\/?$/.test(location.hash)) drawLibrary();
+    var gd = /^#\/guide\/([^/]+)\/?$/.exec(location.hash), guide = null;
+    if (gd) { try { guide = decodeURIComponent(gd[1]); } catch (e) { guide = null; } }
+    if (guide) drawGuide(guide);
+    else if (/^#\/documents\/?$/.test(location.hash)) drawLibrary();
     else if (/^#\/319\/?$/.test(location.hash)) draw319();
     else if (ws) drawSheds(ws[1] || '');
     else if (ev) drawEvent(ev[1], ev[2] || '');
@@ -1468,8 +1525,10 @@
   // (drawing it twice threw away a note box opened in between, Dec 12).
   if (state.token) api('me').then(function (d) {
     var was = state.me;
-    state.me = d.me; if (!d.me) signedOut(); drawWho();
+    state.me = d.me; state.guides = d.guides || []; if (!d.me) signedOut(); drawWho();
     if (d.me && (d.me.admin || d.me.archivist) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist)) route();
+    else if (/^#\/guide\//.test(location.hash)) route();   // a guide opened from a link waits for this answer
+    else if ($('pills')) drawPills($('pills'));          // the guides' pills, once it's known which this person reads
   }, function () {});
   route();
 })();

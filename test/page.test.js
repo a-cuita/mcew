@@ -95,8 +95,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('coming up: the Planning Commission on the 10th, then the Board of Adjustment on the 17th; recently: the Council on the 1st', /^PC Planning Commission Thu, Dec 10 · 1 item/.test(coming[0]) &&
       /^BOA Board of Adjustment Thu, Dec 17 · 2 items/.test(coming[1]) && /^CC City Council Tue, Dec 1 · 2 items/.test(coming[2]), coming);
     check('on a phone, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
-    const foot = await pg.$eval('#view', v => { const l = v.lastElementChild, a = l.querySelector('a'); return l.className + '|' + a.textContent + '|' + a.getAttribute('href'); });
-    check('at the foot of the calendar, on its own: "Explore Montgomery Area Watersheds" (|S9-U21)', foot === 'explore|Explore Montgomery Area Watersheds|#/watersheds', foot);
+    const foot = await pg.$eval('#pills', p => [p.className, [...p.querySelectorAll('a')].map(a => a.textContent + ' ' + a.getAttribute('href')).join(','),
+      !!p.previousElementSibling.querySelector('.grid'), /^Coming up/.test(p.nextElementSibling.textContent)].join('|'));
+    check('the pills between the calendar and Coming up (|S9-U31); signed out, only "Explore Montgomery Area Watersheds" (|S9-U21)', foot === 'explore|Explore Montgomery Area Watersheds #/watersheds|true|true', foot);
     await shot(pg, '1-calendar');
     await pg.click('.month-head button >> nth=1');
     check('› goes to January 2027', (await pg.textContent('.month-head h2')) === 'January 2027', null);
@@ -272,10 +273,11 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Remove: asks first, then it\'s off the calendar', !(await pg.$('.grid .chip.ev')) && (await pg.textContent('#toast')) === 'Removed from the calendar.', null);
     // Where an item is (|S9-P17): ⋯, Map, a suggestion, search, Save, Approve.
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
-    await pg.waitForSelector(it7 + ' .more');
-    check('an admin: ⋯ on each item card, and the map only behind it', !!(await pg.$('#item-2026-12-01-City-Council-3 .more')) && await pg.isHidden(it7 + ' .menu'), null);
-    await pg.click(it7 + ' .more');
-    await pg.click(it7 + ' .menu .btn >> text=Map');
+    await pg.waitForSelector(it7 + ' .map-btn');
+    const corner = await pg.$eval('#item-2026-12-01-City-Council-3 .item-top', t => [...t.querySelectorAll('.item-tools > *')].map(x => (x.classList.contains('map-btn') ? 'map-btn' : x.className) + ':' + x.textContent.slice(0, 3)).join(','));
+    check('an admin: 🗺️ right on each item card, beside ⋯ in its corner (|S9-U31), and no Map in ⋯', /^map-btn:🗺️,menu-anchor:⋯/.test(corner) &&
+      !(await pg.$$eval(it7 + ' .menu .btn', bs => bs.some(x => /Map/.test(x.textContent)))) && (await pg.getAttribute(it7 + ' .map-btn', 'aria-label')) === 'Map', corner);
+    await pg.click(it7 + ' .map-btn');
     await pg.waitForSelector('#mapsheet .leaflet-container');
     await pg.waitForSelector('.leaflet-tooltip >> text=Suggested');
     check('the map opens over the page with the item\'s own words, and a suggestion that isn\'t a pin', /40 East Fleming Road/.test(await pg.textContent('#mp-words')) &&
@@ -307,8 +309,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#mp-save');
     await pg.waitForFunction(() => /^Saved/.test(document.getElementById('toast').textContent));
     const placed = () => Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Places.data.find(r => r[0] === '2026-12-01|City Council|7');
-    check('Save: kept for admins only, and ⋯ says so', (await pg.textContent('#toast')) === 'Saved: only admins see it.' && placed()[3] === 'Draft' && placed()[1] === 32.3605 &&
-      (await pg.textContent(it7 + ' .menu .btn')) === 'Map (not public yet)', placed());
+    check('Save: kept for admins only, and the 🗺️ says so', (await pg.textContent('#toast')) === 'Saved: only admins see it.' && placed()[3] === 'Draft' && placed()[1] === 32.3605 &&
+      (await pg.textContent(it7 + ' .map-btn')) === '🗺️ not public yet' && (await pg.getAttribute(it7 + ' .map-btn', 'aria-label')) === 'Map (not public yet)', placed());
     check('…no note on a pin not yet approved', !(await pg.isVisible('#mp-map .map-note')), null);
     const xAt = await pg.evaluate(() => { const s = document.querySelector('#mapsheet .sheet').getBoundingClientRect(), x = document.getElementById('mp-close').getBoundingClientRect();
       return { right: Math.round(s.right - x.right), top: Math.round(x.top - s.top), text: document.getElementById('mp-close').textContent, label: document.getElementById('mp-close').getAttribute('aria-label'),
@@ -328,7 +330,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     ({ pg, ctx, errs } = await open(b, true));
     const postedBefore = posted.length;
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
-    await pg.waitForSelector(it7 + ' .more');
+    await pg.waitForSelector(it7 + ' .map-btn');
     // The sign-in wall (|S9-P25): how many comments, for anyone; their words, for members.
     check('signed out: item 7 still says how many comments it has', /^💬 \d+ comments?$/.test(await pg.textContent(it7 + ' .talk')), await pg.textContent(it7 + ' .talk'));
     await pg.click(it7 + ' .talk');
@@ -338,10 +340,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '8a-wall');
     check('on a phone, the sign-in prompt doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await pg.click(it7 + ' .talk');
-    check('signed out: ⋯ on item 7, which has an approved pin, and none on item 3', !(await pg.$('#item-2026-12-01-City-Council-3 .more')), null);
+    check('signed out: 🗺️ on item 7, which has an approved pin, none on item 3, and no ⋯ anywhere', !(await pg.$('#item-2026-12-01-City-Council-3 .map-btn')) && !(await pg.$('.more')), null);
     const wallMapCheck = async () => check('signed out, the map pop-up: no row of admin\'s buttons at its foot', await pg.isHidden('#mp-acts'), null);
-    await pg.click(it7 + ' .more');
-    await pg.click(it7 + ' .menu .btn >> text=Map');
+    await pg.click(it7 + ' .map-btn');
     await pg.waitForSelector('#mapsheet .leaflet-marker-icon');
     check('…its map: the pin, Directions in Apple Maps and Google Maps, and no admin\'s buttons or suggestion', (await pg.getAttribute('#mp-apple', 'href')) === 'https://maps.apple.com/?daddr=32.3605,-86.251' &&
       (await pg.getAttribute('#mp-google', 'href')) === 'https://www.google.com/maps/dir/?api=1&destination=32.3605,-86.251' && await pg.isHidden('#mp-save') && await pg.isHidden('#mp-approve') &&
@@ -555,6 +556,11 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('View as a member: no admin\'s section, no Places or Remove, and the top says so', !/Waiting for approval/.test(await pg.textContent('#view')) && !(await pg.$('.doc .btn >> text=Places')) &&
       /MCEW Admin · as a member/.test(await pg.textContent('#who')) && !/Invite/.test(await pg.textContent('#who')), await pg.textContent('#who'));
     await shot(pg, '15b-as-member');
+    await pg.goto(SITE + '#/');
+    await pg.waitForSelector('#pills a');
+    check('…and on the calendar, no Archivist guide among the pills (|S9-U31)', !(await pg.$('#pills .guide-chip')), await pg.textContent('#pills'));
+    await pg.goto(SITE + '#/documents');
+    await pg.waitForSelector('#who .btn >> text=Admin view');
     await pg.click('#who .btn >> text=Admin view');
     await pg.waitForSelector('.doc .btn >> text=Places');
     check('…and Admin view brings them back', /MCEW Admin · admin/.test(await pg.textContent('#who')) && /Waiting for approval/.test(await pg.textContent('#view')), null);
@@ -601,6 +607,25 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Archivist';
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
+    // The Archivist guide (|S9-U31): a pill under the calendar, its words from the Guides tab, which an admin edits by hand.
+    await pg.goto(SITE + '#/');
+    await pg.waitForSelector('#pills .guide-chip');
+    check('an archivist: "Archivist guide" among the pills, after the watersheds and the Documents library (|S9-U31)',
+      (await pg.$$eval('#pills a', as => as.map(a => a.textContent).join('|'))) === 'Explore Montgomery Area Watersheds|Documents library|Archivist guide', await pg.textContent('#pills'));
+    await pg.click('#pills .guide-chip');
+    await pg.waitForSelector('.guide-step');
+    const gSteps = await pg.$$eval('.guide-step', cs => cs.map(c => [c.querySelector('h2').textContent, c.querySelectorAll('li').length]));
+    check('…it opens the guide: its five steps in order, without the admins\' step, and Record result\'s three points as a list',
+      gSteps.map(x => x[0]).join('|') === '1. What an archivist does|2. Record a result|3. Report live|4. A note\'s day and time|5. Change or remove a note' && gSteps[1][1] === 3 &&
+      (await pg.textContent('#view h1')) === 'Archivist guide' && (await pg.evaluate(() => location.hash)) === '#/guide/Archivist', gSteps);
+    check('on a phone, the guide doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '22-guide');
+    const gRows = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Guides.data, gWas = gRows.find(r => r[3] === 'Report live')[4];
+    gRows.find(r => r[3] === 'Report live')[4] = 'Edited in the Sheet, with no new code.';
+    await pg.reload();
+    await pg.waitForSelector('.guide-step');
+    check('…edited in the Guides tab, the guide reads the new words on a reload', /Edited in the Sheet, with no new code\./.test(await pg.textContent('#view')), null);
+    gRows.find(r => r[3] === 'Report live')[4] = gWas;
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .item-top .more');
     const menuPick = async (label) => { await pg.click(it7 + ' .item-top .more'); await pg.click(it7 + ' .menu .btn >> text=' + label); };
@@ -614,7 +639,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click(it7 + ' .item-top .more'); await pg.keyboard.press('Escape');
     check('…and so does Escape', !(await pg.isVisible(it7 + ' .menu')), null);
     check('Archivist in her Role cell: nothing new under the item\'s words; ⋯ holds Record result and Report live', !(await pg.$('.rec-row')) &&
-      (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))).endsWith('Record result|Report live') && (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', null);
+      (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Record result|Report live' && (await pg.textContent(it7 + ' .outcome')) === 'Deferred · 6-3', null);
     await menuPick('Record result');
     await pg.waitForSelector('#resultsheet:not([hidden])');
     check('the sheet: the item, the six results (Public hearing only its own), and the vote', /^Item 7 · RZ-2026-015: /.test(await pg.textContent('#rs-item')) &&
