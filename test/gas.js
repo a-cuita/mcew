@@ -51,7 +51,7 @@ function load({ now = Date.now(), local = {} } = {}) {
       create: name => { const id = 'S' + (Object.keys(books).length + 1); return (books[id] = book(id, name)); }
     },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
-    CacheService: { getScriptCache: () => ({ get: k => (cache[k] && cache[k].until > clock ? cache[k].v : null), put: (k, v, s) => { cache[k] = { v, until: clock + s * 1000 }; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => (cache[k] && cache[k].until > clock ? cache[k].v : null), put: (k, v, s) => { cache[k] = { v, until: clock + s * 1000 }; }, remove: k => { delete cache[k]; } }) },
     LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
     // Gmail's API, as the backend sends through it: the raw message read back into from, to, subject and body.
     Gmail: { Users: { Messages: { send: (msg, who) => {

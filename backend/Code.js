@@ -1,6 +1,8 @@
 /* MCEW Public: the backend of the public site (a-cuita.github.io/mcew).
  *
- * It reads the tracker's docket, only its public columns, and never writes to it.
+ * Since |S9-P32 (Dec 16, 2026) the agenda is its own: the Agenda tab in the community Sheet, copied once from
+ * the tracker's docket (its public columns only), and added to from the site by an admin or an archivist.
+ * The tracker is read only for that copy, and never written to.
  * Its own Sheet ("MCEW Public — community", made by setup()) holds the people who
  * sign in, their comments and reactions, and reports. Private settings (the
  * tracker Sheet's id, the admins' emails) are in Local.js, which stays out of GitHub.
@@ -42,7 +44,11 @@ var TAB = {
   // raised, the guide starts by itself once more for everyone who may read it. Blank: it starts only when asked.
   guides: { name: 'Guides', head: ['Guide', 'Who', 'Step', 'Heading', 'Text', 'Target', 'Action', 'Version'] },
   // Who has seen which version of a guide, and whether they finished it or skipped it (|M1794): one row per person, guide and version.
-  guideViews: { name: 'Guide views', head: ['Account ID', 'Guide', 'Version', 'Outcome', 'At'] }
+  guideViews: { name: 'Guide views', head: ['Account ID', 'Guide', 'Version', 'Outcome', 'At'] },
+  // The agenda (|S9-P32): one row per agenda item, the docket's public columns, and the item's Key (date|body|item), which
+  // its comments, pins, documents, results and notes are kept under. A row typed in by hand with no Key gets one when read.
+  agenda: { name: 'Agenda', head: ['Meeting Body', 'Meeting Date', 'Item #', 'Case / Docket ID', 'Property Address / Location', 'Zoning District',
+    'Presented By', 'Representing', 'Subject / Request Summary', 'Outcome', 'Vote', 'Source', 'Key', 'Added by', 'Added'] }
 };
 // The Guides tab's first rows, written once, when the tab is made. After that, the Sheet's rows are the guide.
 var GUIDE_SEED = [
@@ -139,7 +145,9 @@ var ACTIONS = {
   addLive: addLive_,
   editLive: editLive_,
   removeLive: removeLive_,
-  guideSeen: guideSeen_
+  guideSeen: guideSeen_,
+  addAgenda: addAgenda_,
+  agendaFromTracker: agendaFromTracker_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -153,7 +161,7 @@ function setup() {
   Object.keys(TAB).forEach(function (k) { tab_(ss, TAB[k]); });
   var items = docket_(true), from = String(local_().SEND_FROM || '').trim();
   var sends = from ? 'Codes go out from ' + from + ', as the litter app\'s do.' : 'Codes go out from your own address: SEND_FROM isn\'t set.';
-  return 'Community Sheet: ' + ss.getUrl() + ' · the docket reads ' + items.length + ' items at ' + BODIES.join(', ') + '. ' + sends;
+  return 'Community Sheet: ' + ss.getUrl() + ' · the agenda has ' + items.length + ' items at ' + BODIES.join(', ') + '. ' + sends;
 }
 
 /* ── Sheets ── */
@@ -210,14 +218,46 @@ function day_(v) {
   return '';
 }
 
-/* ── The docket: its public columns, read only ── */
+/* ── The agenda (|S9-P32): the community Sheet's Agenda tab; the tracker's docket read only to copy it ── */
 
-// Each agenda item at the three bodies, by its key (date|body|item). Kept five minutes.
+// Each agenda item at the three bodies, by its key (date|body|item), from the Agenda tab. Kept five minutes.
+// The first time, the tab is filled from the tracker's docket (|Q1068 (a)), so every item keeps its key.
 function docket_(fresh) {
   var cache = CacheService.getScriptCache(), had = fresh ? null : cache.get('docket');
   if (had) return JSON.parse(had);
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('AGENDA_COPIED') && local_().TRACKER_SHEET_ID) {
+    withLock_(function () { if (!props.getProperty('AGENDA_COPIED')) { fromTracker_(); props.setProperty('AGENDA_COPIED', String(new Date().getTime())); } });
+  }
+  var items = [], seen = {};
+  rows_(TAB.agenda).forEach(function (r) {
+    var it = agendaItem_(r);
+    if (!it) return;
+    var key = String(r.Key || '').trim();
+    if (!key) {
+      key = it.date + '|' + it.body + '|' + (it.item || ('#' + it.caseId));
+      if (seen[key]) key += '|' + (++seen[key]);
+    }
+    seen[key] = seen[key] || 1;
+    it.key = key;
+    items.push(it);
+  });
+  try { cache.put('docket', JSON.stringify(items), 300); } catch (e) { /* too big to keep: read again next time */ }
+  return items;
+}
+// An Agenda row as an item, or null if it isn't one of the three bodies or has no date.
+function agendaItem_(r) {
+  var body = String(r['Meeting Body'] || '').trim(), date = day_(r['Meeting Date']);
+  if (BODIES.indexOf(body) === -1 || !date) return null;
+  var it = {};
+  Object.keys(PUBLIC_COLS).forEach(function (k) { it[k] = k === 'date' ? date : clean_(r[PUBLIC_COLS[k]], 3000); });
+  it.body = body;
+  return it;
+}
+// The tracker's docket, its public columns only, keyed as the site always has: what the Agenda tab was copied from.
+function trackerDocket_() {
   var id = local_().TRACKER_SHEET_ID;
-  if (!id) throw new Error('The site isn\'t set up yet.');
+  if (!id) return [];
   var sh = SpreadsheetApp.openById(id).getSheetByName('Master Docket Tracker');
   if (!sh) throw new Error('The docket isn\'t where it was.');
   var v = sh.getDataRange().getValues(), h = -1;
@@ -238,8 +278,65 @@ function docket_(fresh) {
     it.key = key;
     items.push(it);
   });
-  try { cache.put('docket', JSON.stringify(items), 300); } catch (e) { /* too big to keep: read again next time */ }
   return items;
+}
+// Adds to the Agenda tab the tracker's items it doesn't have yet, by key. The first copy, and an admin's
+// "Bring in from the tracker" while the live site still reads it (until the Deploy). Returns how many.
+function fromTracker_(by) {
+  var have = {};
+  rows_(TAB.agenda).forEach(function (r) { if (r.Key) have[String(r.Key)] = true; });
+  var add = trackerDocket_().filter(function (it) { return !have[it.key]; });
+  if (add.length) appendAgenda_(add, by || 'Copied from the tracker');
+  return add.length;
+}
+function appendAgenda_(items, by) {
+  var sh = tab_(community_(), TAB.agenda), now = new Date();
+  var rows = items.map(function (it) {
+    var o = { Key: it.key, 'Added by': by, Added: now };
+    Object.keys(PUBLIC_COLS).forEach(function (k) { o[PUBLIC_COLS[k]] = k === 'date' ? "'" + it.date : (it[k] == null ? '' : it[k]); });
+    return TAB.agenda.head.map(function (h) { return o[h] == null ? '' : o[h]; });
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, TAB.agenda.head.length).setValues(rows);
+  CacheService.getScriptCache().remove('docket');
+}
+// An agenda read in on the site (|S9-P32, |Q1067 (a)), by an admin or an archivist: its items, added under their keys.
+// An item number already there is kept as it is, with everything under it; only new numbers are added.
+function addAgenda_(req) {
+  var a = accountOf_(req.token, true);
+  if (!recorder_(a)) throw new Error('Only an archivist or an admin can add an agenda.');
+  var body = String(req.body || ''), date = day_(req.date);
+  if (BODIES.indexOf(body) === -1) throw new Error('Pick the City Council, the Planning Commission or the Board of Adjustment.');
+  if (!date) throw new Error('Give the meeting\'s date.');
+  var list = Array.isArray(req.items) ? req.items : [];
+  if (!list.length) throw new Error('There are no items to add.');
+  if (list.length > 150) throw new Error('That\'s more items than an agenda has: check what was read.');
+  docket_();   // the first copy from the tracker, if it hasn't happened, before the lock below (it takes the lock itself)
+  return withLock_(function () {
+    var have = {};
+    docket_(true).forEach(function (it) { have[it.key] = true; });
+    var add = [], kept = 0, seen = {};
+    list.forEach(function (x) {
+      var n = String(x && x.item || '').trim();
+      if (!/^\d{1,3}$/.test(n)) throw new Error('Each item needs its number.');
+      var key = date + '|' + body + '|' + n;
+      if (have[key] || seen[key]) { kept++; return; }
+      seen[key] = true;
+      var it = { key: key, body: body, date: date, item: Number(n) };
+      ['caseId', 'address', 'zoning', 'presentedBy', 'representing'].forEach(function (k) { it[k] = clean_(x[k], 300); });
+      it.subject = clean_(x.subject, 3000);
+      if (!it.subject) throw new Error('Item ' + n + ' has no words.');
+      add.push(it);
+    });
+    if (add.length) appendAgenda_(add, a['Account ID']);
+    return { added: add.length, kept: kept, key: date + '|' + body };
+  });
+}
+// An admin's "Bring in from the tracker" (|S9-P32): what's been added to the tracker since the copy.
+function agendaFromTracker_(req) {
+  var a = accountOf_(req.token, true);
+  if (a.Role !== 'Admin') throw new Error('Only an admin can bring in from the tracker.');
+  if (!local_().TRACKER_SHEET_ID) throw new Error('The site isn\'t set to read the tracker.');
+  return withLock_(function () { return { added: fromTracker_(a['Account ID']) }; });
 }
 function itemByKey_(key) {
   if (/^ev\|/.test(key)) {

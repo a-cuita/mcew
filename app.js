@@ -221,7 +221,8 @@
   // The named spots and actions a guide's row may use (|M1794): the list on the guide's page, for an admin.
   var GUIDE_SPOTS = [['calendar', 'The calendar'], ['pills', 'The pills under the calendar'], ['guide-pill', 'A guide\'s pill'],
     ['documents-pill', 'Documents library'], ['watersheds-pill', 'Explore Montgomery Area Watersheds'], ['coming-up', 'Coming up'],
-    ['account', 'Your name and Sign out, at the top'], ['item', 'An agenda item\'s card'], ['item-result', 'An item\'s result'],
+    ['account', 'Your name and Sign out, at the top'], ['read-agenda', 'Read in an agenda, on the calendar'], ['agenda-paste', 'Where an agenda is pasted'],
+    ['item', 'An agenda item\'s card'], ['item-result', 'An item\'s result'],
     ['item-map', 'An item\'s 🗺️'], ['item-more', 'An item\'s ⋯'], ['menu-result', 'Record result, in ⋯'], ['menu-live', 'Report live, in ⋯'],
     ['live', 'An item\'s Reporting live section'], ['live-note', 'A note'], ['live-add', 'Add a note'], ['live-time', 'A note\'s day and time'],
     ['live-post', 'Post'], ['live-change', 'Change, under a note'], ['live-remove', 'Remove, under a note']];
@@ -267,6 +268,194 @@
       guideText(c, s.text);
       v.appendChild(c);
     });
+  }
+
+  /* ── Reading in an agenda (|S9-P32, Dec 16): the tracker's Agenda Reader, moved onto the site with its Dec 12 fix
+     (|S9-P27), for an archivist or an admin. Pasted from the City's page, read here, then added to the Agenda tab. ── */
+
+  // A paste's formatting as text (Dec 12, 2026): one line a paragraph, and each item of a numbered list with its number
+  // in front, counted from the list's own start (the City's Old Business list starts at 8).
+  function agendaTextFromHtml(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var out = [], line = '';
+    var BLOCK = /^(P|DIV|H[1-6]|LI|TR|TABLE|TBODY|SECTION|ARTICLE|UL|OL|BLOCKQUOTE|HEADER|FOOTER|CENTER|DL|DT|DD)$/;
+    function flush(beforeChild) {
+      if (beforeChild && /^\s*\d{1,3}\.\s*$/.test(line)) return;   // an item's number stays with its words
+      var t = line.replace(/[ \t\u00a0]+/g, ' ').trim();
+      if (t) out.push(t);
+      line = '';
+    }
+    function walk(node) {
+      if (node.nodeType === 3) { line += node.nodeValue.replace(/\s+/g, ' '); return; }
+      if (node.nodeType !== 1 || /^(SCRIPT|STYLE|HEAD|TITLE)$/.test(node.tagName)) return;
+      if (node.tagName === 'BR') { flush(false); return; }
+      var block = BLOCK.test(node.tagName);
+      if (block) flush(true);
+      if (node.tagName === 'LI' && node.parentNode && node.parentNode.tagName === 'OL') {
+        var n = parseInt(node.parentNode.getAttribute('start'), 10);
+        if (isNaN(n)) n = 1;
+        for (var s = node.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === 'LI') n++;
+        line = n + '. ';
+      }
+      for (var c = node.firstChild; c; c = c.nextSibling) walk(c);
+      if (block) flush(false);
+    }
+    walk(doc.body);
+    flush(false);
+    return out.join('\n');
+  }
+  // What the reader says it read: the count, and whether the numbers run 1, 2, 3…
+  function agendaCountNote(parsed) {
+    var nums = parsed.items.map(function (c) { return parseInt(c.item, 10); });
+    var n = nums.length;
+    if (!n) return 'Read no agenda items. Check what was pasted.';
+    var seen = {}, twice = [], missing = [], top = Math.max.apply(null, nums);
+    nums.forEach(function (x) { if (seen[x]) twice.push(x); seen[x] = true; });
+    for (var i = 1; i <= top; i++) if (!seen[i]) missing.push(i);
+    var said = 'Read ' + n + ' agenda item' + (n === 1 ? '' : 's') + ', numbered ' + Math.min.apply(null, nums) + ' to ' + top + '.';
+    if (parsed.countedInOrder) said += ' Check the numbers against the City\'s page: they didn\'t come with the copy, so they were counted in order.';
+    if (missing.length) said += ' Check the agenda: no item ' + missing.join(', ') + '.';
+    if (twice.length) said += ' Check the agenda: item ' + twice.join(', ') + ' read twice.';
+    return said;
+  }
+  // The agenda reader (|S1-U20 in the tracker): City Council, Board of Adjustment and Planning Commission agendas.
+  // On the site, an item keeps only what the page shows; the tracker's priority and its stand-in words
+  // ("Citywide / See Subject", "CC-Item-3") are left out.
+  function parseRawAgenda(raw, body, dateStr) {
+    var text = String(raw || '').replace(/\r\n/g, '\n');
+    var headSample = text.substring(0, 800);
+    // No item numbers at all (pasted as plain text): each line under Consent Agenda, Old Business and New Business
+    // is an item, counted in order, up to Council as a Committee or Public Communications on Non-Agenda Items.
+    var countedInOrder = false;
+    if (!/(?:^|\n)[ \t]*(?:WITHDRAWN\s+)?(?:ITEM\s*#?\s*)?\d{1,2}[.):]\s+/i.test(text)) {
+      var SECTION = /^(?:CONSENT\s+AGENDA|OLD\s+BUSINESS|NEW\s+BUSINESS|UNFINISHED\s+BUSINESS)\s*:?\s*$/i;
+      var lines = text.split('\n').map(function (l) { return l.replace(/[ \t\u00a0]+/g, ' ').trim(); });
+      var start = -1;
+      for (var li = 0; li < lines.length; li++) if (SECTION.test(lines[li])) { start = li; break; }
+      if (start !== -1) {
+        var found = [];
+        for (li = start; li < lines.length; li++) {
+          var l = lines[li];
+          if (!l || SECTION.test(l)) continue;
+          if (/^(?:Council\s+as\s+a\s+Committee|Public\s+Communications\s+on\s+Non-Agenda|Adjourn)/i.test(l)) break;
+          if (/^Consent\s+Agenda\s+Items\b/i.test(l) || /^\(/.test(l)) continue;   // the Consent Agenda's note
+          found.push((found.length + 1) + '. ' + l);
+        }
+        if (found.length) { text = found.join('\n'); countedInOrder = true; }
+      }
+    }
+    if (/\bCITY\s+COUNCIL\b|\bCOUNCIL\s+CHAMBERS\b|\bREGULAR\s+COUNCIL\b|\bCOUNCILOR\b/i.test(headSample)) body = 'City Council';
+    else if (/\bBOARD\s+OF\s+ADJUSTMENT\b/i.test(headSample)) body = 'Board of Adjustment';
+    else if (/\bPLANNING\s+COMMISSION\b/i.test(headSample)) body = 'Planning Commission';
+    var months = { january: '01', february: '02', march: '03', april: '04', may: '05', june: '06', july: '07', august: '08', september: '09', october: '10', november: '11', december: '12' };
+    var mDate = headSample.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(20\d{2})\b/i);
+    if (mDate) dateStr = mDate[3] + '-' + months[mDate[1].toLowerCase()] + '-' + ('0' + mDate[2]).slice(-2);
+    var rawBlocks = text.split(/(?:\n|^)(?=\s*(?:(?:WITHDRAWN\s+)?(?:ITEM\s*#?\s*)?\d{1,2}[.):]\s+|(?:Ordinance|Resolution)\s+(?:No\.?\s*)?[\w-]+))/i);
+    var items = [];
+    rawBlocks.forEach(function (blk) {
+      var cleanBlk = blk.trim();
+      if (!cleanBlk) return;
+      var mNum = cleanBlk.match(/^(?:WITHDRAWN\s+)?(?:ITEM\s*#?\s*)?(\d{1,2})[.):]\s+([\s\S]+)/i);
+      var isOrdRes = /^(?:Ordinance|Resolution)\s+(?:No\.?\s*)?[\w-]+/i.test(cleanBlk);
+      if (!mNum && !isOrdRes) return;
+      var itemNum = mNum ? mNum[1] : String(items.length + 1);
+      var bodyText = mNum ? mNum[2].trim() : cleanBlk;
+      // An item ends at the next heading, or at the closing lines (Dec 12, 2026).
+      bodyText = bodyText.split(/\n\s*(?:ADJOURNMENT|PUBLIC\s+COMMENT\s+PERIOD|COMMUNICATIONS|PUBLIC\s+COMMUNICATIONS|MAYOR.?S\s+MESSAGE|COUNCIL\s+AS\s+A\s+COMMITTEE|CONSENT\s+AGENDA|OLD\s+BUSINESS|NEW\s+BUSINESS|UNFINISHED\s+BUSINESS)\b/i)[0].trim();
+      var oneLine = bodyText.replace(/\s+/g, ' ').trim();
+      if (oneLine.length < 12) return;
+      var caseMatch = oneLine.match(/\b((?:BD|DP|RZ)-\d{4}-\d+(?:-\d+)?)\b/i) || oneLine.match(/\b((?:Ordinance|Resolution)\s+(?:No\.?\s*)?\d[\w-]*)\b/i);
+      var presMatch = bodyText.match(/PRESENTED\s+BY:\s*([^\n]+)/i) || oneLine.match(/sponsored\s+by\s+(?:Councilor\s+|Councilmember\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
+      var repMatch = bodyText.match(/REPRESENTING:\s*([^\n]+)/i) || oneLine.match(/(?:by\s+and\s+between|application\s+of|request\s+of|for\s+applicant|for\s+entity)\s+([^,.;]+)/i);
+      var subjMatch = bodyText.match(/SUBJECT:\s*([\s\S]+)/i);
+      var subject = (subjMatch ? subjMatch[1] : oneLine).replace(/\s+/g, ' ').trim();
+      var addrMatch = subject.match(/(?:located\s+at|property\s+at|premises\s+at|at\s+location|known\s+as|doing\s+business\s+at|d\/b\/a\s+[^,]+\s+at)\s+([^,.;]+?)(?=\s+in\s+an?\b|\s+from\s+an?\b|,|\.|$)/i) ||
+                      subject.match(/\b(\d{2,5}\s+(?:[NSEW]\.?\s+)?[A-Z0-9][a-zA-Z0-9\s]{2,28}\s+(?:Street|St|Avenue|Ave|Boulevard|Blvd|Road|Rd|Drive|Dr|Highway|Hwy|Lane|Ln|Court|Ct|Parkway|Pkwy|Place|Pl|Circle|Cir|Way))\b/i);
+      var zoningMatch = subject.match(/\b((?:M-1-Q|M-1|M-3|FH|AGR-1|AGR-2|T4-R|T4-O|T-5|B-2-Q|B-2|B-3|O-1|R-\d+-[a-zA-Z]+|INST|PUD)[^.,;]*?(?:Zoning\s+Districts?|District)?)/i);
+      items.push({
+        item: itemNum,
+        caseId: caseMatch ? caseMatch[1].replace(/\s+/g, ' ') : '',
+        address: addrMatch ? addrMatch[1].trim() : '',
+        zoning: zoningMatch ? zoningMatch[1].trim() : '',
+        presentedBy: presMatch ? presMatch[1].trim() : '',
+        representing: repMatch ? repMatch[1].trim() : '',
+        subject: subject.substring(0, 3000)
+      });
+    });
+    return { body: body, date: dateStr, countedInOrder: countedInOrder, items: items };
+  }
+  // The page: paste, Read it, see what was read, Add.
+  function drawReader() {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var card = el('section', 'card reader');
+    card.appendChild(el('h1', null, 'Read in an agenda'));
+    v.appendChild(card);
+    if (!canRecord()) { card.appendChild(el('p', 'muted', state.token && !state.me ? 'Loading…' : 'Only an archivist or an admin can read in an agenda.')); return; }
+    card.appendChild(el('p', null, 'On the City\'s page, copy the agenda from its title to the end, and paste it here. Its numbered lists come with it.'));
+    var ta = spotted(el('textarea'), 'agenda-paste'); ta.rows = 10; ta.placeholder = 'Paste the agenda here'; ta.setAttribute('aria-label', 'The agenda, pasted');
+    // A paste keeps its list numbers (|S9-P27): read from its formatting, when it has any.
+    ta.addEventListener('paste', function (e) {
+      var html = e.clipboardData && e.clipboardData.getData('text/html');
+      if (!html || !/<li[\s>]/i.test(html)) return;   // no list in it: the browser pastes it as it is
+      var text = agendaTextFromHtml(html), a = ta.selectionStart, b = ta.selectionEnd;
+      if (!text) return;
+      e.preventDefault();
+      ta.value = ta.value.slice(0, a) + text + ta.value.slice(b);
+      ta.selectionStart = ta.selectionEnd = a + text.length;
+    });
+    card.appendChild(ta);
+    var row = el('div', 'row reader-meta'), sel = el('select'), day = el('input');
+    sel.setAttribute('aria-label', 'The body');
+    Object.keys(BODIES).forEach(function (b) { var o = el('option', null, b); o.value = b; sel.appendChild(o); });
+    day.type = 'date'; day.setAttribute('aria-label', 'The meeting\'s date');
+    row.appendChild(sel); row.appendChild(day);
+    var read = button('Read it', 'primary', function () { show(parseRawAgenda(ta.value, sel.value, day.value)); });
+    row.appendChild(read);
+    card.appendChild(row);
+    var out = el('div', 'reader-out');
+    card.appendChild(out);
+    function show(parsed) {
+      out.textContent = '';
+      sel.value = parsed.body; if (parsed.date) day.value = parsed.date;
+      var say = el('p', 'reader-note', agendaCountNote(parsed));
+      out.appendChild(say);
+      if (!parsed.items.length) return;
+      if (!day.value) { out.appendChild(el('p', 'err', 'Give the meeting\'s date: it wasn\'t in what was pasted.')); }
+      var had = (state.meetings || []).filter(function (m) { return m.body === sel.value && m.date === day.value; })[0];
+      if (had && had.items) out.appendChild(el('p', 'muted', 'The ' + sel.value + ' on ' + shortDay(day.value) + ' already has ' + had.items + ' item' + (had.items === 1 ? '' : 's') + '. Those numbers are kept as they are, with their comments and results; only new numbers are added.'));
+      var list = el('ol', 'reader-items');
+      parsed.items.forEach(function (it) {
+        var li = el('li');
+        li.appendChild(el('strong', null, 'Item ' + it.item + (it.caseId ? ' · ' + it.caseId : '') + (it.address ? ' · ' + it.address : '')));
+        li.appendChild(el('span', 'muted', ' ' + (it.subject.length > 220 ? it.subject.slice(0, 220) + '…' : it.subject)));
+        list.appendChild(li);
+      });
+      out.appendChild(list);
+      var go = button('Add ' + parsed.items.length + ' item' + (parsed.items.length === 1 ? '' : 's') + ' to the ' + sel.value, 'primary', function () {
+        act(go, 'Adding…', function () { return api('addAgenda', { body: sel.value, date: day.value, items: parsed.items }); }, null).then(function (d) {
+          state.meetings = null;
+          toast(d.kept ? 'Added ' + d.added + '; ' + d.kept + ' were there already.' : 'Added ' + d.added + ' item' + (d.added === 1 ? '' : 's') + '.');
+          location.hash = '#/m/' + day.value + '/' + BODIES[sel.value].slug;
+        }, function () {});
+      });
+      out.appendChild(go);
+    }
+    if (isAdmin()) {
+      var tr = el('section', 'card');
+      tr.appendChild(el('h2', null, 'From the tracker'));
+      tr.appendChild(el('p', 'muted', 'Until the Deploy, the live site still reads your tracker. Anything added there since the copy can be brought in here, once.'));
+      var bring = button('Bring in from the tracker', '', function () {
+        act(bring, 'Bringing in…', function () { return api('agendaFromTracker'); }, null).then(function (d) {
+          state.meetings = null;
+          toast(d.added ? 'Brought in ' + d.added + ' item' + (d.added === 1 ? '' : 's') + '.' : 'Nothing new in the tracker.');
+        }, function () {});
+      });
+      tr.appendChild(bring);
+      v.appendChild(tr);
+    }
   }
 
   /* ── Guided tours (|S9-U31): Coalition Builder's pattern from MoCiSN (|M1794). The page dims, a spotlight sits on the real
@@ -409,9 +598,12 @@
     Object.keys(BODIES).forEach(function (b) { var s = el('span', 'tag ' + BODIES[b].cls, b); legend.appendChild(s); });
     legend.appendChild(el('span', 'tag ' + EV.cls, EV.name));
     intro.appendChild(legend);
-    if (isAdmin()) {
+    if (canRecord()) {
       var add = el('div', 'row');
-      add.appendChild(button('Add to the calendar', 'small', function () { openEntry(null); }));
+      if (isAdmin()) add.appendChild(button('Add to the calendar', 'small', function () { openEntry(null); }));
+      // Reading an agenda in, on the site (|S9-P32): for an archivist or an admin.
+      var rd = spotted(el('a', 'btn small', 'Read in an agenda'), 'read-agenda'); rd.href = '#/agenda';
+      add.appendChild(rd);
       intro.appendChild(add);
     }
     v.appendChild(intro);
@@ -1679,6 +1871,7 @@
     var gd = /^#\/guide\/([^/]+)\/?$/.exec(location.hash), guide = null;
     if (gd) { try { guide = decodeURIComponent(gd[1]); } catch (e) { guide = null; } }
     if (guide) drawGuide(guide);
+    else if (/^#\/agenda\/?$/.test(location.hash)) drawReader();
     else if (/^#\/documents\/?$/.test(location.hash)) drawLibrary();
     else if (/^#\/319\/?$/.test(location.hash)) draw319();
     else if (ws) drawSheds(ws[1] || '');

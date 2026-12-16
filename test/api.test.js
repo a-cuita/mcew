@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its fourteen tabs, and reads the docket: "' + said + '"', /the docket reads 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides,Guide views', said);
+check('setup makes the community Sheet with its fifteen tabs, and reads the agenda: "' + said + '"', /the agenda has 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides,Guide views,Agenda', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -358,6 +358,37 @@ check('Change moves its time too', lv.data.live.find(n => n.id === back.id).at =
 acct()[3] = 'Member';
 check('a removed note can\'t be changed', api('editLive', { token: adm.token, id: nid, text: 'x' }).error === 'That note isn\'t there now.', null);
 
+// The agenda, the site's own (|S9-P32, Dec 16): copied once from the tracker, keys and all, then read only from the Agenda tab.
+const aTab = () => book.sheets.Agenda.data, trk = g.__books.TRK.sheets['Master Docket Tracker'].data;
+check('the Agenda tab: the tracker\'s five items at the three bodies, copied once with their keys, and none of its private columns',
+  aTab().length === 6 && aTab().slice(1).map(r => r[12]).sort().join() === '2026-12-01|City Council|3,2026-12-01|City Council|7,2026-12-10|Planning Commission|1,2026-12-17|Board of Adjustment|3,2026-12-17|Board of Adjustment|4' &&
+  !JSON.stringify(aTab()).includes('PRIVATE NOTE') && aTab()[1][13] === 'Copied from the tracker' && !!g.__props.AGENDA_COPIED, aTab().map(r => r[12]));
+trk.push(row({ 'Meeting Body': 'City Council', 'Meeting Date': '2026-12-01', 'Item #': 9, 'Case / Docket ID': 'RZ-2026-090', 'Subject / Request Summary': 'Added to the tracker later.' }));
+g.__clock(g.Date.now() + 6 * 6e4);   // past the five minutes the agenda is kept
+check('the tracker isn\'t read again: an item added there later isn\'t on the site', api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.length === 2, null);
+check('a member can\'t bring in from the tracker', /Only an admin/.test(api('agendaFromTracker', { token: ana }).error), null);
+let ag = api('agendaFromTracker', { token: adm.token });
+check('an admin\'s Bring in from the tracker: the one new item, and the meeting shows it', ag.ok && ag.data.added === 1 &&
+  api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.length === 3 && api('agendaFromTracker', { token: adm.token }).data.added === 0, ag);
+const newAgenda = [{ item: '1', caseId: 'RZ-2027-001', address: '200 Test Avenue', subject: 'A rezoning from R-1 to B-2.' }, { item: '2', subject: 'A resolution on paving.' }];
+check('a member can\'t add an agenda', /Only an archivist or an admin/.test(api('addAgenda', { token: ana, body: 'City Council', date: '2027-01-06', items: newAgenda }).error), null);
+acct()[3] = 'Archivist';
+ag = api('addAgenda', { token: ana, body: 'City Council', date: '2027-01-06', items: newAgenda });
+const jan6 = api('meeting', { body: 'City Council', date: '2027-01-06' }).data.items;
+check('an archivist adds an agenda read on the site: two items, on the calendar, under their keys', ag.ok && ag.data.added === 2 && ag.data.kept === 0 &&
+  jan6.length === 2 && jan6[0].key === '2027-01-06|City Council|1' && jan6[0].caseId === 'RZ-2027-001' && api('meetings').data.meetings.some(m => m.date === '2027-01-06' && m.items === 2), [ag, jan6]);
+ag = api('addAgenda', { token: ana, body: 'City Council', date: '2027-01-06', items: newAgenda.concat([{ item: '3', subject: 'A late item.' }]) });
+check('read again with one more: the two already there kept as they are, the new one added', ag.data.added === 1 && ag.data.kept === 2 &&
+  api('meeting', { body: 'City Council', date: '2027-01-06' }).data.items.length === 3, ag);
+check('refused: another body, no date, an item with no number, an item with no words', /Pick the City Council/.test(api('addAgenda', { token: ana, body: 'County', date: '2027-01-06', items: newAgenda }).error) &&
+  /meeting's date/.test(api('addAgenda', { token: ana, body: 'City Council', date: 'soon', items: newAgenda }).error) &&
+  /needs its number/.test(api('addAgenda', { token: ana, body: 'City Council', date: '2027-01-07', items: [{ subject: 'x' }] }).error) &&
+  /has no words/.test(api('addAgenda', { token: ana, body: 'City Council', date: '2027-01-07', items: [{ item: '1' }] }).error), null);
+aTab().push(['Planning Commission', '2027-01-14', 5, '', '', '', '', '', 'Typed in the Sheet by hand.']);
+g.__clock(g.Date.now() + 6 * 6e4);
+check('a row typed in the Agenda tab by hand, with no Key: read, and keyed', api('meeting', { body: 'Planning Commission', date: '2027-01-14' }).data.items[0].key === '2027-01-14|Planning Commission|5', null);
+acct()[3] = 'Member';
+
 // Guides (|S9-U31, Dec 16): the Guides tab, written once with the Archivist guide's tour, then edited by hand in the Sheet;
 // and who has seen which version, finished or skipped (Coalition Builder's pattern, |M1794).
 const gTab = () => book.sheets.Guides.data, vTab = () => book.sheets['Guide views'].data;
@@ -408,7 +439,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 14, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 15, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

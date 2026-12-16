@@ -478,6 +478,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await signIn(pg, 'ana@example.org');
     await pg.goto(SITE + '#/'); await pg.waitForSelector('.grid .chip');
     check('a member: Documents library at the foot of the calendar, beside the watersheds', (await pg.$$eval('.explore a', as => as.map(a => a.textContent).join('|'))) === 'Explore Montgomery Area Watersheds|Documents library', null);
+    check('…and no Read in an agenda (|S9-P32)', !(await pg.$('[data-guide="read-agenda"]')), null);
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .docs-btn');
     check('…📄 on each agenda item, named Documents for a screen reader', (await pg.textContent(it7 + ' .docs-btn')) === '📄' && (await pg.getAttribute(it7 + ' .docs-btn', 'aria-label')) === 'Documents', await pg.textContent(it7 + ' .docs-btn'));
@@ -531,6 +532,12 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForFunction(() => !document.getElementById('tour'));
     await pg.waitForFunction(() => true);
     check('…and a preview isn\'t kept as seen', JSON.stringify(Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets['Guide views'].data) === viewsBefore, null);
+    // Read in an agenda, for an admin (|S9-P32): and Bring in from the tracker, until the Deploy.
+    await pg.goto(SITE + '#/agenda');
+    await pg.waitForSelector('.reader textarea');
+    await pg.click('button >> text=Bring in from the tracker');
+    await pg.waitForFunction(() => /Nothing new in the tracker\.|Brought in/.test(document.getElementById('toast').textContent));
+    check('an admin: Read in an agenda has Bring in from the tracker, and nothing new is there', (await pg.textContent('#toast')) === 'Nothing new in the tracker.', await pg.textContent('#toast'));
     await pg.goto(SITE + '#/documents');
     await pg.waitForSelector('.doc.waiting');
     check('the Library, for an admin: one waiting for approval, and the steps for a file over 20 MB', /Waiting for approval \(1\)/.test(await pg.textContent('#view')) &&
@@ -700,6 +707,31 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('.guide-step');
     check('…edited in the Guides tab, the guide reads the new words on a reload', /Edited in the Sheet, with no new code\./.test(await pg.textContent('#view')), null);
     gRows.find(r => r[3] === 'Report live')[4] = gWas;
+    // Read in an agenda (|S9-P32): the tracker's reader, on the site, for an archivist; pasted with its numbered lists.
+    await pg.goto(SITE + '#/');
+    await pg.waitForSelector('[data-guide="read-agenda"]');
+    await pg.click('[data-guide="read-agenda"]');
+    await pg.waitForSelector('.reader textarea');
+    const agendaHtml = '<p>CITY COUNCIL</p><p>REGULAR MEETING</p><p>Tuesday, January 6, 2027</p><p>CONSENT AGENDA</p><ol><li>Resolution approving the paving of Example Lane.</li></ol>' +
+      '<p>OLD BUSINESS</p><ol start="2"><li>RZ-2026-099: a rezoning request of Example Holdings LLC for property located at 200 Test Avenue from an R-1 to a B-2 Zoning District.</li></ol>' +
+      '<p>NEW BUSINESS</p><ol start="3"><li>DP-2027-001: a development plan for property located at 300 Sample Road.</li></ol><p>COUNCIL AS A COMMITTEE</p>';
+    await pg.evaluate(html => { const ta = document.querySelector('.reader textarea'), dt = new DataTransfer(); dt.setData('text/html', html); dt.setData('text/plain', 'no numbers here');
+      ta.focus(); ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, agendaHtml);
+    check('a paste keeps its list numbers: Old Business\'s list starts at 2, New Business\'s at 3', /^2\. RZ-2026-099/m.test(await pg.inputValue('.reader textarea')) && /^3\. DP-2027-001/m.test(await pg.inputValue('.reader textarea')), await pg.inputValue('.reader textarea'));
+    await pg.click('.reader button >> text=Read it');
+    await pg.waitForSelector('.reader-items li');
+    const readOut = await pg.evaluate(() => ({ note: document.querySelector('.reader-note').textContent, body: document.querySelector('.reader-meta select').value, date: document.querySelector('.reader-meta input').value,
+      items: [...document.querySelectorAll('.reader-items li strong')].map(x => x.textContent) }));
+    check('Read it: "Read 3 agenda items, numbered 1 to 3.", the City Council on Jan 6, 2027, and each item with its case and address',
+      readOut.note === 'Read 3 agenda items, numbered 1 to 3.' && readOut.body === 'City Council' && readOut.date === '2027-01-06' &&
+      readOut.items.join('|') === 'Item 1|Item 2 · RZ-2026-099 · 200 Test Avenue|Item 3 · DP-2027-001 · 300 Sample Road', readOut);
+    check('on a phone, Read in an agenda doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '24-reader');
+    await pg.click('.reader-out button >> text=Add 3 items to the City Council');
+    await pg.waitForFunction(() => location.hash === '#/m/2027-01-06/city-council');
+    await pg.waitForSelector('#item-2027-01-06-City-Council-2');
+    check('Add: "Added 3 items.", and the meeting opens with them, from the Agenda tab', /Added 3 items\./.test(await pg.textContent('#toast')) && (await pg.$$('article.item')).length === 3 &&
+      Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Agenda.data.some(r => r[12] === '2027-01-06|City Council|2' && r[3] === 'RZ-2026-099'), await pg.textContent('#toast'));
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .item-top .more');
     const menuPick = async (label) => { await pg.click(it7 + ' .item-top .more'); await pg.click(it7 + ' .menu .btn >> text=' + label); };

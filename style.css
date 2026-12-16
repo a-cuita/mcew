@@ -260,3 +260,9 @@ a.btn { text-decoration: none; display: inline-block; }
 .guide-ref { margin-top: 10px; font-size: 0.92rem; }
 .guide-ref summary { cursor: pointer; font-weight: 700; }
 .guide-ref ul { margin: 0 0 8px; padding-left: 20px; }
+/* Read in an agenda (|S9-P32). */
+.reader textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 0.92rem; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.reader-meta select, .reader-meta input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.reader-note { font-weight: 700; margin: 12px 0 6px; }
+.reader-items { padding-left: 0; list-style: none; margin: 8px 0 12px; }
+.reader-items li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 0.92rem; }
