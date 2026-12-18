@@ -48,28 +48,8 @@ var TAB = {
   // The agenda (|S9-P32): one row per agenda item, the docket's public columns, and the item's Key (date|body|item), which
   // its comments, pins, documents, results and notes are kept under. A row typed in by hand with no Key gets one when read.
   agenda: { name: 'Agenda', head: ['Meeting Body', 'Meeting Date', 'Item #', 'Case / Docket ID', 'Property Address / Location', 'Zoning District',
-    'Presented By', 'Representing', 'Subject / Request Summary', 'Outcome', 'Vote', 'Source', 'Key', 'Added by', 'Added'] },
-  // Each body's setup for a live meeting (|S9-P30, your |Q1062 (a)): filled in by hand. Kind is Speaker (a button that puts
-  // "Label: " in a note; Body "All" for every body), Session (a part of the meeting, with its usual Time), or Opening
-  // (what comes before the agenda: the prayer, the minutes…). Order sorts them; Note is for you.
-  setup: { name: 'Meeting setup', head: ['Body', 'Kind', 'Label', 'Note', 'Order', 'Time'] },
-  // When each session was called to order and adjourned (|S9-P30, |Q1064 (a)): an archivist's taps. Meeting is date|body.
-  times: { name: 'Meeting times', head: ['Meeting', 'Session', 'Called to order', 'Adjourned', 'By', 'At'] }
+    'Presented By', 'Representing', 'Subject / Request Summary', 'Outcome', 'Vote', 'Source', 'Key', 'Added by', 'Added'] }
 };
-// The Meeting setup tab's first rows, roles only: the councilors' names are yours to add, one row each.
-TAB.setup.seed = [
-  ['All', 'Speaker', 'Public', 'Someone from the public', 1, ''],
-  ['All', 'Speaker', 'Answer', 'The answer to a question', 2, ''],
-  ['City Council', 'Speaker', 'Mayor', '', 10, ''],
-  ['City Council', 'Speaker', 'City Attorney', '', 11, ''],
-  ['City Council', 'Speaker', 'City Clerk', '', 12, ''],
-  ['City Council', 'Session', 'Work session', '', 1, ''],
-  ['City Council', 'Session', 'Regular session', '', 2, '10:00 AM'],
-  ['City Council', 'Opening', 'Prayer', '', 1, ''],
-  ['City Council', 'Opening', 'Pledge of Allegiance', '', 2, ''],
-  ['City Council', 'Opening', 'Approval of the minutes', '', 3, ''],
-  ['City Council', 'Opening', 'Mayor\'s message', '', 4, '']
-];
 // The Guides tab's first rows, written once, when the tab is made. After that, the Sheet's rows are the guide.
 var GUIDE_SEED = [
   ['Archivist', 'Archivist', 1, 'Welcome, archivist', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item; signed out, nothing of it shows. You have no hourly limit on comments or notes.\nThis tour shows you where everything is.', '', 'open:calendar', 1],
@@ -167,9 +147,7 @@ var ACTIONS = {
   removeLive: removeLive_,
   guideSeen: guideSeen_,
   addAgenda: addAgenda_,
-  agendaFromTracker: agendaFromTracker_,
-  meetingTime: meetingTime_,
-  addMeetingItem: addMeetingItem_
+  agendaFromTracker: agendaFromTracker_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -366,74 +344,9 @@ function itemByKey_(key) {
     if (!e) throw new Error('That event isn\'t on the calendar now.');
     return e;
   }
-  var own = ownItem_(key);
-  if (own) return own;
   var it = docket_().filter(function (x) { return x.key === key; })[0];
   if (!it) throw new Error('That agenda item isn\'t on the docket now.');
   return it;
-}
-// The meeting's own (|S9-P30): date|body|meeting, its notes about the whole meeting; date|body|opening|Label, a part of its
-// opening (the prayer, the minutes…), with notes and a result like an item. Null for any other key.
-function ownItem_(key) {
-  var m = /^(\d{4}-\d{2}-\d{2})\|([^|]+)\|(meeting|opening\|(.+))$/.exec(String(key));
-  if (!m || BODIES.indexOf(m[2]) === -1) return null;
-  var has = docket_().some(function (x) { return x.date === m[1] && x.body === m[2]; }) || events_().some(function (e) { return e.kind === m[2] && e.date === m[1]; });
-  if (!has) throw new Error('There\'s no ' + m[2] + ' meeting on ' + m[1] + '.');
-  if (m[4] && !setupFor_(m[2]).opening.some(function (o) { return o.label === m[4]; })) throw new Error('That isn\'t part of the ' + m[2] + '\'s opening now.');
-  return { key: key, date: m[1], body: m[2], item: '', own: true, subject: m[4] || 'The meeting' };
-}
-// A body's setup, from the Meeting setup tab: its speakers (with All's), its sessions (one, "Meeting", if it has none),
-// and its opening, each in Order.
-function setupFor_(body) {
-  var out = { speakers: [], sessions: [], opening: [] };
-  rows_(TAB.setup).map(function (r) { return { body: String(r.Body || '').trim(), kind: String(r.Kind || '').trim().toLowerCase(), label: clean_(r.Label, 80),
-    note: clean_(r.Note, 200), order: Number(r.Order) || 0, time: clean_(r.Time, 20), row: r._row }; })
-    .filter(function (r) { return r.label && (r.body === body || (r.body.toLowerCase() === 'all' && r.kind === 'speaker')); })
-    .sort(function (x, y) { return x.order - y.order || x.row - y.row; })
-    .forEach(function (r) {
-      if (r.kind === 'speaker') out.speakers.push({ label: r.label, note: r.note });
-      else if (r.kind === 'session') out.sessions.push({ name: r.label, time: r.time });
-      else if (r.kind === 'opening') out.opening.push({ label: r.label });
-    });
-  if (!out.sessions.length) out.sessions.push({ name: 'Meeting', time: '' });
-  return out;
-}
-// A meeting's session times (|Q1064 (a)): each session's called to order and adjourned, as ms (0 if not yet).
-function timesFor_(date, body) {
-  var key = date + '|' + body, out = {};
-  rows_(TAB.times).forEach(function (r) { if (String(r.Meeting) === key) out[String(r.Session)] = { start: ms_(r['Called to order']), end: ms_(r.Adjourned) }; });
-  return out;
-}
-// An archivist taps Called to order or Adjourned (or changes or clears one): kept per meeting and session, changed in place.
-function meetingTime_(req) {
-  var a = accountOf_(req.token, true);
-  if (!recorder_(a)) throw new Error('Only an archivist or an admin can record the meeting\'s times.');
-  var date = day_(req.date), body = String(req.body || ''), session = String(req.session || ''), which = req.which === 'end' ? 'Adjourned' : 'Called to order';
-  ownItem_(date + '|' + body + '|meeting');   // the meeting is there
-  if (!setupFor_(body).sessions.some(function (x) { return x.name === session; })) throw new Error('That isn\'t one of the ' + body + '\'s sessions.');
-  var at = req.clear === true ? '' : (liveAt_(req.at) || new Date());
-  return withLock_(function () {
-    var key = date + '|' + body, had = rows_(TAB.times).filter(function (r) { return String(r.Meeting) === key && String(r.Session) === session; })[0];
-    if (had) { set_(TAB.times, had._row, which, at); set_(TAB.times, had._row, 'By', a['Account ID']); set_(TAB.times, had._row, 'At', new Date()); }
-    else if (at) { var row = { Meeting: key, Session: session, By: a['Account ID'], At: new Date() }; row[which] = at; append_(TAB.times, row); }
-    return { times: timesFor_(date, body) };
-  });
-}
-// An item that came up at the meeting, not on the published agenda (|S9-P30, your c): an archivist adds it; it's kept in the
-// Agenda tab as A1, A2… for that meeting, and takes notes and a result like any item.
-function addMeetingItem_(req) {
-  var a = accountOf_(req.token, true);
-  if (!recorder_(a)) throw new Error('Only an archivist or an admin can add an item.');
-  var date = day_(req.date), body = String(req.body || ''), subject = clean_(req.subject, 3000);
-  ownItem_(date + '|' + body + '|meeting');   // the meeting is there
-  if (!subject) throw new Error('Say what the item is.');
-  return withLock_(function () {
-    var n = 1;
-    docket_(true).forEach(function (it) { var m = /^A(\d+)$/.exec(String(it.item)); if (it.date === date && it.body === body && m) n = Math.max(n, Number(m[1]) + 1); });
-    var key = date + '|' + body + '|A' + n;
-    appendAgenda_([{ key: key, body: body, date: date, item: 'A' + n, subject: subject }], a['Account ID']);
-    return { key: key };
-  });
 }
 
 /* ── Calendar entries (|S9-P16) ── */
@@ -668,15 +581,7 @@ function meeting_(req) {
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   // Signed in, each item says how many documents it has, its watershed's included (|S9-P25); signed out, nothing.
   var docCount = me ? docCounter_() : null, results = results_(), live = me ? live_(me) : null;
-  // The meeting's own, for members (|S9-P30): its setup, its session times, its notes about the whole meeting, and its opening.
-  var own = null;
-  if (me) {
-    var setup = setupFor_(body), mk = date + '|' + body;
-    var ownOut = function (key, title) { var r = results[key], o = { key: key, title: title, own: true, live: live[key] || [] }; if (r) { o.outcome = r.result; o.vote = r.vote; o.recorded = r; } return o; };
-    own = { setup: setup, times: timesFor_(date, body), meeting: ownOut(mk + '|meeting', 'The meeting'),
-      opening: setup.opening.map(function (o) { return ownOut(mk + '|opening|' + o.label, o.label); }) };
-  }
-  return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, own: own, items: items.map(function (it) {
+  return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
     var out = Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
       reactions: tally_(reactions, 'i:' + it.key, me), pin: pins[it.key] || '' });
     if (docCount) out.docs = docCount(it.key);
