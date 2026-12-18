@@ -26,8 +26,8 @@ const api = g.__api;
 check('before setup: "The site isn\'t set up yet."', api('meetings').error === 'The site isn\'t set up yet.', api('meetings'));
 const said = g.setup();
 const book = Object.values(g.__books).find(b => b.name === 'MCEW Public — community');
-check('setup makes the community Sheet with its fifteen tabs, and reads the agenda: "' + said + '"', /the agenda has 5 items/.test(said) &&
-  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides,Guide views,Agenda', said);
+check('setup makes the community Sheet with its seventeen tabs, and reads the agenda: "' + said + '"', /the agenda has 5 items/.test(said) &&
+  Object.keys(book.sheets).join(',') === 'Accounts,Codes,Sessions,Comments,Reactions,Reports,Invites,Events,Places,Documents,Results,Live,Guides,Guide views,Agenda,Meeting setup,Meeting times', said);
 
 // The calendar and a meeting.
 const ms = api('meetings').data.meetings;
@@ -389,6 +389,51 @@ g.__clock(g.Date.now() + 6 * 6e4);
 check('a row typed in the Agenda tab by hand, with no Key: read, and keyed', api('meeting', { body: 'Planning Commission', date: '2027-01-14' }).data.items[0].key === '2027-01-14|Planning Commission|5', null);
 acct()[3] = 'Member';
 
+// The meeting's own (|S9-P30, Dec 17): the Meeting setup tab, filled in by hand; session times; notes and a result on the opening
+// and on the whole meeting; items that came up at the meeting.
+const sTab = () => book.sheets['Meeting setup'].data, tTab = () => book.sheets['Meeting times'].data, CC1 = { body: 'City Council', date: '2026-12-01' };
+check('the Meeting setup tab: its headings, and roles only to start, no names', sTab()[0].join() === 'Body,Kind,Label,Note,Order,Time' && sTab().length === 12 &&
+  sTab().slice(1).map(r => r[2]).join('|') === 'Public|Answer|Mayor|City Attorney|City Clerk|Work session|Regular session|Prayer|Pledge of Allegiance|Approval of the minutes|Mayor\'s message', sTab().map(r => r[2]));
+let mo = api('meeting', Object.assign({ token: ana }, CC1)).data.own;
+check('a member reads the meeting\'s own: the Council\'s speakers (All\'s first), its two sessions, its four-part opening, no times yet',
+  mo.setup.speakers.map(x => x.label).join('|') === 'Public|Answer|Mayor|City Attorney|City Clerk' && mo.setup.sessions.map(x => x.name).join('|') === 'Work session|Regular session' &&
+  mo.setup.sessions[1].time === '10:00 AM' && mo.opening.map(o => o.title).join('|') === 'Prayer|Pledge of Allegiance|Approval of the minutes|Mayor\'s message' &&
+  Object.keys(mo.times).length === 0 && mo.meeting.key === '2026-12-01|City Council|meeting', mo);
+check('signed out: none of it', api('meeting', CC1).data.own === null, null);
+const pcOwn = api('meeting', { token: ana, body: 'Planning Commission', date: '2026-12-10' }).data.own;
+check('a body with no sessions set up has one, "Meeting", and only All\'s speakers', pcOwn.setup.sessions.map(x => x.name).join() === 'Meeting' && pcOwn.setup.speakers.length === 2 && pcOwn.opening.length === 0, pcOwn.setup);
+check('a member can\'t record the meeting\'s times', /Only an archivist or an admin/.test(api('meetingTime', Object.assign({ token: ana, session: 'Work session', which: 'start' }, CC1)).error), null);
+acct()[3] = 'Archivist';
+let tm = api('meetingTime', Object.assign({ token: ana, session: 'Work session', which: 'start' }, CC1));
+check('an archivist taps Called to order for the work session: kept, with its time', tm.ok && tm.data.times['Work session'].start > 0 && !tm.data.times['Work session'].end && tTab().length === 2, tm);
+const at9 = Date.parse('2026-12-01T15:00:00Z');   // 9:00 AM in Montgomery
+tm = api('meetingTime', Object.assign({ token: ana, session: 'Work session', which: 'start', at: at9 }, CC1));
+check('changed to 9:00 AM: the same row', tm.data.times['Work session'].start === at9 && tTab().length === 2, tm.data);
+tm = api('meetingTime', Object.assign({ token: ana, session: 'Work session', which: 'end', at: at9 + 50 * 6e4 }, CC1));
+check('adjourned at 9:50 AM', tm.data.times['Work session'].end === at9 + 50 * 6e4, tm.data);
+check('refused: a session the Council doesn\'t have', /isn't one of the City Council's sessions/.test(api('meetingTime', Object.assign({ token: ana, session: 'Lunch', which: 'start' }, CC1)).error), null);
+tm = api('meetingTime', Object.assign({ token: ana, session: 'Work session', which: 'end', clear: true }, CC1));
+check('cleared: adjourned is empty again, called to order kept', !tm.data.times['Work session'].end && tm.data.times['Work session'].start === at9, tm.data);
+let ln = api('addLive', { token: ana, item: '2026-12-01|City Council|opening|Approval of the minutes', text: 'Minutes approved without changes.' });
+check('a note on a part of the opening', ln.ok && ln.data.live.length === 1, ln);
+const minutes = api('result', { token: ana, item: '2026-12-01|City Council|opening|Approval of the minutes', result: 'Approved', unanimous: true });
+check('…and its result', minutes.ok && minutes.data.outcome === 'Approved', minutes);
+ln = api('addLive', { token: ana, item: '2026-12-01|City Council|meeting', text: 'I had to leave at 11.' });
+check('a note about the whole meeting', ln.ok && ln.data.live[0].text === 'I had to leave at 11.', ln);
+mo = api('meeting', Object.assign({ token: ana }, CC1)).data.own;
+check('the meeting says so: the minutes\' note and result, and the meeting\'s note', mo.opening[2].live.length === 1 && mo.opening[2].outcome === 'Approved' && mo.meeting.live.length === 1, mo);
+check('refused: a part that isn\'t in the opening, and a meeting that isn\'t there', /isn't part of the City Council's opening/.test(api('addLive', { token: ana, item: '2026-12-01|City Council|opening|Fireworks', text: 'x' }).error) &&
+  /no City Council meeting on 2026-12-02/.test(api('addLive', { token: ana, item: '2026-12-02|City Council|meeting', text: 'x' }).error), null);
+const ai = api('addMeetingItem', Object.assign({ token: ana, subject: 'A walk-on resolution on storm drains.' }, CC1));
+const ai2 = api('addMeetingItem', Object.assign({ token: ana, subject: 'Another one.' }, CC1));
+const ccItems = api('meeting', Object.assign({ token: ana }, CC1)).data.items;
+check('items not on the agenda: A1 and A2, after the agenda\'s own, in the Agenda tab', ai.data.key === '2026-12-01|City Council|A1' && ai2.data.key === '2026-12-01|City Council|A2' &&
+  ccItems.slice(-2).map(x => x.item).join() === 'A1,A2' && aTab().some(r => r[12] === '2026-12-01|City Council|A1'), ccItems.map(x => x.item));
+check('…and one takes a result like any item', api('result', { token: ana, item: ai.data.key, result: 'Approved', unanimous: true }).ok, null);
+check('refused: an item with no words', /Say what the item is/.test(api('addMeetingItem', Object.assign({ token: ana, subject: ' ' }, CC1)).error), null);
+acct()[3] = 'Member';
+check('a member can\'t add an item', /Only an archivist or an admin/.test(api('addMeetingItem', Object.assign({ token: ana, subject: 'x' }, CC1)).error), null);
+
 // Guides (|S9-U31, Dec 16): the Guides tab, written once with the Archivist guide's tour, then edited by hand in the Sheet;
 // and who has seen which version, finished or skipped (Coalition Builder's pattern, |M1794).
 const gTab = () => book.sheets.Guides.data, vTab = () => book.sheets['Guide views'].data;
@@ -439,7 +484,7 @@ const copied = moved.SpreadsheetApp.create('MCEW Public — community (HABO\'s c
 moved.LOCAL.COMMUNITY_SHEET_ID = copied.getId();
 const movedSaid = moved.setup(), booksAfter = Object.keys(moved.__books);
 check('the Sheet named in Local.js is used, and setup() makes no other', movedSaid.includes('docs.example.org/' + copied.getId()) && booksAfter.join() === 'TRK,' + copied.getId() &&
-  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 15, [movedSaid, booksAfter]);
+  !moved.__props.COMMUNITY_SHEET_ID && Object.keys(copied.sheets).length === 17, [movedSaid, booksAfter]);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

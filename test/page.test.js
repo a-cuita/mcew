@@ -730,7 +730,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('.reader-out button >> text=Add 3 items to the City Council');
     await pg.waitForFunction(() => location.hash === '#/m/2027-01-06/city-council');
     await pg.waitForSelector('#item-2027-01-06-City-Council-2');
-    check('Add: "Added 3 items.", and the meeting opens with them, from the Agenda tab', /Added 3 items\./.test(await pg.textContent('#toast')) && (await pg.$$('article.item')).length === 3 &&
+    check('Add: "Added 3 items.", and the meeting opens with them, from the Agenda tab', /Added 3 items\./.test(await pg.textContent('#toast')) && (await pg.$$('article.item:not(.own)')).length === 3 &&
       Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Agenda.data.some(r => r[12] === '2027-01-06|City Council|2' && r[3] === 'RZ-2026-099'), await pg.textContent('#toast'));
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .item-top .more');
@@ -821,6 +821,50 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click(it7 + ' .live-note:has-text("Answer from the City") .btn >> text=Remove');
     await pg.waitForFunction(s => document.querySelectorAll(s + ' .live-note').length === 1, it7);
     check('Remove: the note goes; Add a note is there for the next', (await pg.isVisible(it7 + ' .live .btn >> text=Add a note')), null);
+    // The meeting's own (|S9-P30): its sessions, its opening, notes about the whole meeting, speakers in a note, an item not on the agenda.
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector('.own-card .session');
+    const own0 = await pg.evaluate(() => { const c = document.querySelector('.own-card'), first = document.querySelector('article.item:not(.own)');
+      return { before: !!(c.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), sessions: [...c.querySelectorAll('.session')].map(x => x.textContent),
+        parts: [...c.querySelectorAll('.item.own .num')].map(x => x.textContent), add: !!c.querySelector('[data-guide="add-item"]') }; });
+    check('an archivist: "The meeting" above the agenda, its two sessions to call to order, its four-part opening, notes about the whole meeting, and Add an item',
+      own0.before && own0.sessions.join('|') === 'Work sessionCalled to order|Regular sessionusually 10:00 AMCalled to order' &&
+      own0.parts.join('|') === 'Prayer|Pledge of Allegiance|Approval of the minutes|Mayor\'s message|About the whole meeting' && own0.add, own0);
+    await pg.click('.own-card .session:has-text("Work session") .btn >> text=Called to order');
+    await pg.waitForFunction(() => /Called to order \S/.test(document.querySelector('.own-card .session').textContent));
+    check('Called to order: a tap keeps its time', /^Work sessionCalled to order .+Adjourned$/.test(await pg.textContent('.own-card .session')), await pg.textContent('.own-card .session'));
+    await pg.click('.own-card .session .btn.link');
+    await pg.fill('.own-card .session input[type=time]', '11:00');
+    await pg.click('.own-card .session .btn >> text=Save');
+    await pg.waitForFunction(() => /Called to order Dec 3, 11:00 AM/.test(document.querySelector('.own-card .session').textContent));
+    check('…its time changed to 11:00 AM', true, null);
+    const it3 = '#item-2026-12-01-City-Council-3';
+    await pg.click(it3 + ' .item-top .more'); await pg.click(it3 + ' .menu .btn >> text=Report live');
+    await pg.waitForSelector(it3 + ' .speakers');
+    check('the note box: a speaker button for each speaker set up, All\'s first', (await pg.$$eval(it3 + ' .speakers .btn', bs => bs.map(b => b.textContent).join('|'))) === 'Public|Answer|Mayor|City Attorney|City Clerk', null);
+    await pg.click(it3 + ' .speakers .btn >> text=Mayor'); await pg.keyboard.type('We will look at it.');
+    await pg.click(it3 + ' .speakers .btn >> text=Answer'); await pg.keyboard.type('Thank you.');
+    check('a tap puts "Name: " in the note where you\'re typing, on a line of its own', (await pg.inputValue(it3 + ' .composer textarea')) === 'Mayor: We will look at it.\nAnswer: Thank you.', await pg.inputValue(it3 + ' .composer textarea'));
+    await shot(pg, '25-meeting');
+    await pg.click(it3 + ' .composer .btn >> text=Post');
+    await pg.waitForSelector(it3 + ' .live-note');
+    check('posted: the note says its session, the work session, by its time, with nothing typed', / · Work session · Ana A\.$/.test(await pg.textContent(it3 + ' .live-meta')), await pg.textContent(it3 + ' .live-meta'));
+    await pg.click(it3 + ' .composer .btn >> text=Cancel');
+    await pg.click('.own-card .item.own:has-text("Approval of the minutes") .more');
+    const minutesMenu = await pg.$$eval('.own-card .item.own:has-text("Approval of the minutes") .menu .btn', bs => bs.map(b => b.textContent).join('|'));
+    await pg.keyboard.press('Escape');
+    await pg.click('.own-card .item.own:has-text("About the whole meeting") .more');
+    const meetingMenu = await pg.$$eval('.own-card .item.own:has-text("About the whole meeting") .menu .btn', bs => bs.map(b => b.textContent).join('|'));
+    await pg.keyboard.press('Escape');
+    check('the opening\'s ⋯ has Record result and Report live; the whole meeting\'s, Report live only', minutesMenu === 'Record result|Report live' && meetingMenu === 'Report live', [minutesMenu, meetingMenu]);
+    await pg.click('.own-card .btn >> text=Add an item not on the agenda');
+    await pg.fill('.own-card .add-item textarea', 'A walk-on resolution on storm drains.');
+    await pg.click('.own-card .btn >> text=Add the item');
+    await pg.waitForSelector('#item-2026-12-01-City-Council-A1');
+    check('Add an item: it comes after the agenda\'s own, "Added", "Not on the published agenda", with its words and its ⋯',
+      (await pg.textContent('#item-2026-12-01-City-Council-A1 .num')) === 'Added' && (await pg.textContent('#item-2026-12-01-City-Council-A1 .case')) === 'Not on the published agenda' &&
+      (await pg.textContent('#item-2026-12-01-City-Council-A1 .subject')) === 'A walk-on resolution on storm drains.' && !!(await pg.$('#item-2026-12-01-City-Council-A1 .more')), null);
+    check('on a phone, the meeting\'s card doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     check('an archivist: no errors', errs.length === 0, errs);
     await ctx.close();
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
@@ -830,11 +874,13 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector(it7 + ' .live-note');
     check('a member reads Reporting live, with nothing to change or add', (await pg.textContent(it7 + ' .live-text')) === 'Concerns from the audience: traffic on Fleming Road.' &&
       !(await pg.$(it7 + ' .live .btn')), null);
+    check('…and the meeting\'s card, its times, with nothing to tap', /Called to order Dec 3, 11:00 AM/.test(await pg.textContent('.own-card')) && !(await pg.$('.own-card .session .btn')) &&
+      !(await pg.$('.own-card [data-guide="add-item"]')), null);
     await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .talk');
-    check('signed out: no Reporting live at all', !(await pg.$(it7 + ' .live')) && !/Reporting live/.test(await pg.textContent(it7)), null);
+    check('signed out: no Reporting live at all, and no meeting card', !(await pg.$(it7 + ' .live')) && !/Reporting live/.test(await pg.textContent(it7)) && !(await pg.$('.own-card')), null);
     await ctx.close();
 
     // 319 grants in our watersheds (|S9-P26): a page of its own, open to anyone; names in full.
