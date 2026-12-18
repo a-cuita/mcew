@@ -40,27 +40,48 @@ var TAB = {
   // Guides (|S9-U31, Dec 16, 2026): kept in the Sheet, edited by an admin by hand, so a guide's words change with no new code.
   // A row is one step of a tour over the real screens (Coalition Builder's pattern from MoCiSN, |M1794).
   // Who: Archivist (archivists and admins), Member (anyone signed in) or Admin. Target: a named spot on the page to point at
-  // (blank, or not found: the step shows in the middle). Action: what the page opens first. Version: the guide's highest;
-  // raised, the guide starts by itself once more for everyone who may read it. Blank: it starts only when asked.
-  guides: { name: 'Guides', head: ['Guide', 'Who', 'Step', 'Heading', 'Text', 'Target', 'Action', 'Version'] },
-  // Who has seen which version of a guide, and whether they finished it or skipped it (|M1794): one row per person, guide and version.
+  // (blank, or not found: the step shows in the middle). Action: what the page opens first. A guide starts by itself once for
+  // each person who may read it, and after that only when asked (|Q1069 (a), Dec 18: no versions to keep).
+  guides: { name: 'Guides', head: ['Guide', 'Who', 'Step', 'Heading', 'Text', 'Target', 'Action'] },
+  // Who has seen a guide, and whether they finished it or skipped it (|M1794): one row per person and guide. Its Version column
+  // is from before |Q1069 and is left blank now.
   guideViews: { name: 'Guide views', head: ['Account ID', 'Guide', 'Version', 'Outcome', 'At'] },
   // The agenda (|S9-P32): one row per agenda item, the docket's public columns, and the item's Key (date|body|item), which
   // its comments, pins, documents, results and notes are kept under. A row typed in by hand with no Key gets one when read.
   agenda: { name: 'Agenda', head: ['Meeting Body', 'Meeting Date', 'Item #', 'Case / Docket ID', 'Property Address / Location', 'Zoning District',
-    'Presented By', 'Representing', 'Subject / Request Summary', 'Outcome', 'Vote', 'Source', 'Key', 'Added by', 'Added'] }
+    'Presented By', 'Representing', 'Subject / Request Summary', 'Outcome', 'Vote', 'Source', 'Key', 'Added by', 'Added'] },
+  // Each body's setup for a live meeting (|S9-P30, your |Q1062 (a)): filled in by hand. Kind is Speaker (a button that puts
+  // "Label: " in a note; Body "All" for every body), Session (a part of the meeting, with its usual Time), or Opening
+  // (what comes before the agenda: the prayer, the minutes…). Order sorts them; Note is for you.
+  setup: { name: 'Meeting setup', head: ['Body', 'Kind', 'Label', 'Note', 'Order', 'Time'] },
+  // When each session was called to order and adjourned (|S9-P30, |Q1064 (a)): an archivist's taps. Meeting is date|body.
+  times: { name: 'Meeting times', head: ['Meeting', 'Session', 'Called to order', 'Adjourned', 'By', 'At'] }
 };
+// The Meeting setup tab's first rows, roles only: the councilors' names are yours to add, one row each.
+TAB.setup.seed = [
+  ['All', 'Speaker', 'Public', 'Someone from the public', 1, ''],
+  ['All', 'Speaker', 'Answer', 'The answer to a question', 2, ''],
+  ['City Council', 'Speaker', 'Mayor', '', 10, ''],
+  ['City Council', 'Speaker', 'City Attorney', '', 11, ''],
+  ['City Council', 'Speaker', 'City Clerk', '', 12, ''],
+  ['City Council', 'Session', 'Work session', '', 1, ''],
+  ['City Council', 'Session', 'Regular session', '', 2, '10:00 AM'],
+  ['City Council', 'Opening', 'Prayer', '', 1, ''],
+  ['City Council', 'Opening', 'Pledge of Allegiance', '', 2, ''],
+  ['City Council', 'Opening', 'Approval of the minutes', '', 3, ''],
+  ['City Council', 'Opening', 'Mayor\'s message', '', 4, '']
+];
 // The Guides tab's first rows, written once, when the tab is made. After that, the Sheet's rows are the guide.
 var GUIDE_SEED = [
-  ['Archivist', 'Archivist', 1, 'Welcome, archivist', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item; signed out, nothing of it shows. You have no hourly limit on comments or notes.\nThis tour shows you where everything is.', '', 'open:calendar', 1],
-  ['Archivist', 'Archivist', 2, 'This guide, any time', 'Your Archivist guide is here, under the calendar. Open it to read the steps again or take the tour again.', 'guide-pill', 'open:calendar', 1],
-  ['Archivist', 'Archivist', 3, 'An agenda item', 'At a meeting, open it from the calendar. Each agenda item has a card of its own.', 'item', 'open:meeting', 1],
-  ['Archivist', 'Archivist', 4, 'Your tools', 'Your tools for an item are in ⋯, in its corner.', 'item-more', 'open:meeting', 1],
-  ['Archivist', 'Archivist', 5, 'Record a result', 'Pick the result and the vote, then Save.\n- Results: Approved, Denied, Held over, Withdrawn, Public hearing only or No action.\n- Votes: Unanimous, Counted (for, against and abstaining) or No vote.\nIt shows on the item for everyone. After that, ⋯ says Change result.', 'menu-result', 'open:item-menu', 1],
-  ['Archivist', 'Archivist', 6, 'Report live', 'Opens the item\'s Reporting live section, with a box for your note. Type what was said and press Post; the box stays open for the next.', 'menu-live', 'open:item-menu', 1],
-  ['Archivist', 'Archivist', 7, 'A note\'s day and time', 'Each note has a day and a time, filled with now. For a note written after the fact, set them to when it happened: the next note keeps them. Notes show in the order they happened.', 'live-time', 'open:note-box', 1],
-  ['Archivist', 'Archivist', 8, 'Change or remove a note', 'Under a note, press Change to fix its words or its time, or Remove, then OK. A removed note stays in the community Sheet, marked Removed.', 'live-change', 'open:meeting', 1],
-  ['Archivist', 'Admin', 9, 'Editing this guide', 'This guide is the Guides tab in the community Sheet, one row for each step, in Step order. Who: Archivist, Member or Admin. Target: a spot to point at, from the list on the guide\'s page. Action: what to open first. Version: raise it, and everyone who may read the guide is shown it again. A new name in Guide makes a new guide.', '', 'open:calendar', 1]
+  ['Archivist', 'Archivist', 1, 'Welcome, archivist', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item; signed out, nothing of it shows. You have no hourly limit on comments or notes.\nThis tour shows you where everything is.', '', 'open:calendar'],
+  ['Archivist', 'Archivist', 2, 'This guide, any time', 'Your Archivist guide is here, under the calendar. Open it to read the steps again or take the tour again.', 'guide-pill', 'open:calendar'],
+  ['Archivist', 'Archivist', 3, 'An agenda item', 'At a meeting, open it from the calendar. Each agenda item has a card of its own.', 'item', 'open:meeting'],
+  ['Archivist', 'Archivist', 4, 'Your tools', 'Your tools for an item are in ⋯, in its corner.', 'item-more', 'open:meeting'],
+  ['Archivist', 'Archivist', 5, 'Record a result', 'Pick the result and the vote, then Save.\n- Results: Approved, Denied, Held over, Withdrawn, Public hearing only or No action.\n- Votes: Unanimous, Counted (for, against and abstaining) or No vote.\nIt shows on the item for everyone. After that, ⋯ says Change result.', 'menu-result', 'open:item-menu'],
+  ['Archivist', 'Archivist', 6, 'Report live', 'Opens the item\'s Reporting live section, with a box for your note. Type what was said and press Post; the box stays open for the next.', 'menu-live', 'open:item-menu'],
+  ['Archivist', 'Archivist', 7, 'A note\'s day and time', 'Each note has a day and a time, filled with now. For a note written after the fact, set them to when it happened: the next note keeps them. Notes show in the order they happened.', 'live-time', 'open:note-box'],
+  ['Archivist', 'Archivist', 8, 'Change or remove a note', 'Under a note, press Change to fix its words or its time, or Remove, then OK. A removed note stays in the community Sheet, marked Removed.', 'live-change', 'open:meeting'],
+  ['Archivist', 'Admin', 9, 'Editing this guide', 'This guide is the Guides tab in the community Sheet, one row for each step, in Step order. Who: Archivist, Member or Admin. Target: a spot to point at, from the list on the guide\'s page. Action: what to open first. A guide starts by itself once for each person who may read it; after that, from its pill. A new name in Guide makes a new guide.', '', 'open:calendar']
 ];
 TAB.guides.seed = GUIDE_SEED;
 // What a meeting can do with an item, as an archivist picks it.
@@ -147,7 +168,9 @@ var ACTIONS = {
   removeLive: removeLive_,
   guideSeen: guideSeen_,
   addAgenda: addAgenda_,
-  agendaFromTracker: agendaFromTracker_
+  agendaFromTracker: agendaFromTracker_,
+  meetingTime: meetingTime_,
+  addMeetingItem: addMeetingItem_
 };
 
 /* ── Setup: run once from the editor, by the owner ── */
@@ -344,9 +367,74 @@ function itemByKey_(key) {
     if (!e) throw new Error('That event isn\'t on the calendar now.');
     return e;
   }
+  var own = ownItem_(key);
+  if (own) return own;
   var it = docket_().filter(function (x) { return x.key === key; })[0];
   if (!it) throw new Error('That agenda item isn\'t on the docket now.');
   return it;
+}
+// The meeting's own (|S9-P30): date|body|meeting, its notes about the whole meeting; date|body|opening|Label, a part of its
+// opening (the prayer, the minutes…), with notes and a result like an item. Null for any other key.
+function ownItem_(key) {
+  var m = /^(\d{4}-\d{2}-\d{2})\|([^|]+)\|(meeting|opening\|(.+))$/.exec(String(key));
+  if (!m || BODIES.indexOf(m[2]) === -1) return null;
+  var has = docket_().some(function (x) { return x.date === m[1] && x.body === m[2]; }) || events_().some(function (e) { return e.kind === m[2] && e.date === m[1]; });
+  if (!has) throw new Error('There\'s no ' + m[2] + ' meeting on ' + m[1] + '.');
+  if (m[4] && !setupFor_(m[2]).opening.some(function (o) { return o.label === m[4]; })) throw new Error('That isn\'t part of the ' + m[2] + '\'s opening now.');
+  return { key: key, date: m[1], body: m[2], item: '', own: true, subject: m[4] || 'The meeting' };
+}
+// A body's setup, from the Meeting setup tab: its speakers (with All's), its sessions (one, "Meeting", if it has none),
+// and its opening, each in Order.
+function setupFor_(body) {
+  var out = { speakers: [], sessions: [], opening: [] };
+  rows_(TAB.setup).map(function (r) { return { body: String(r.Body || '').trim(), kind: String(r.Kind || '').trim().toLowerCase(), label: clean_(r.Label, 80),
+    note: clean_(r.Note, 200), order: Number(r.Order) || 0, time: clean_(r.Time, 20), row: r._row }; })
+    .filter(function (r) { return r.label && (r.body === body || (r.body.toLowerCase() === 'all' && r.kind === 'speaker')); })
+    .sort(function (x, y) { return x.order - y.order || x.row - y.row; })
+    .forEach(function (r) {
+      if (r.kind === 'speaker') out.speakers.push({ label: r.label, note: r.note });
+      else if (r.kind === 'session') out.sessions.push({ name: r.label, time: r.time });
+      else if (r.kind === 'opening') out.opening.push({ label: r.label });
+    });
+  if (!out.sessions.length) out.sessions.push({ name: 'Meeting', time: '' });
+  return out;
+}
+// A meeting's session times (|Q1064 (a)): each session's called to order and adjourned, as ms (0 if not yet).
+function timesFor_(date, body) {
+  var key = date + '|' + body, out = {};
+  rows_(TAB.times).forEach(function (r) { if (String(r.Meeting) === key) out[String(r.Session)] = { start: ms_(r['Called to order']), end: ms_(r.Adjourned) }; });
+  return out;
+}
+// An archivist taps Called to order or Adjourned (or changes or clears one): kept per meeting and session, changed in place.
+function meetingTime_(req) {
+  var a = accountOf_(req.token, true);
+  if (!recorder_(a)) throw new Error('Only an archivist or an admin can record the meeting\'s times.');
+  var date = day_(req.date), body = String(req.body || ''), session = String(req.session || ''), which = req.which === 'end' ? 'Adjourned' : 'Called to order';
+  ownItem_(date + '|' + body + '|meeting');   // the meeting is there
+  if (!setupFor_(body).sessions.some(function (x) { return x.name === session; })) throw new Error('That isn\'t one of the ' + body + '\'s sessions.');
+  var at = req.clear === true ? '' : (liveAt_(req.at) || new Date());
+  return withLock_(function () {
+    var key = date + '|' + body, had = rows_(TAB.times).filter(function (r) { return String(r.Meeting) === key && String(r.Session) === session; })[0];
+    if (had) { set_(TAB.times, had._row, which, at); set_(TAB.times, had._row, 'By', a['Account ID']); set_(TAB.times, had._row, 'At', new Date()); }
+    else if (at) { var row = { Meeting: key, Session: session, By: a['Account ID'], At: new Date() }; row[which] = at; append_(TAB.times, row); }
+    return { times: timesFor_(date, body) };
+  });
+}
+// An item that came up at the meeting, not on the published agenda (|S9-P30, your c): an archivist adds it; it's kept in the
+// Agenda tab as A1, A2… for that meeting, and takes notes and a result like any item.
+function addMeetingItem_(req) {
+  var a = accountOf_(req.token, true);
+  if (!recorder_(a)) throw new Error('Only an archivist or an admin can add an item.');
+  var date = day_(req.date), body = String(req.body || ''), subject = clean_(req.subject, 3000);
+  ownItem_(date + '|' + body + '|meeting');   // the meeting is there
+  if (!subject) throw new Error('Say what the item is.');
+  return withLock_(function () {
+    var n = 1;
+    docket_(true).forEach(function (it) { var m = /^A(\d+)$/.exec(String(it.item)); if (it.date === date && it.body === body && m) n = Math.max(n, Number(m[1]) + 1); });
+    var key = date + '|' + body + '|A' + n;
+    appendAgenda_([{ key: key, body: body, date: date, item: 'A' + n, subject: subject }], a['Account ID']);
+    return { key: key };
+  });
 }
 
 /* ── Calendar entries (|S9-P16) ── */
@@ -490,17 +578,15 @@ function mail_(to, subject, body) {
   Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
 }
 function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a), guides: a ? guidesFor_(a) : [] }; }
-// The guides someone may read, from the Guides tab (|S9-U31): each with its version, the version this person last saw and how,
-// and its steps in Step order with who each is for, so an admin viewing as a member sees only a member's steps.
+// The guides someone may read, from the Guides tab (|S9-U31): each with whether this person has seen it and how, and its
+// steps in Step order with who each is for, so an admin viewing as a member sees only a member's steps.
 // The tab is made with GUIDE_SEED the first time (tab_).
 function guidesFor_(a) {
   if (!a) return [];
-  var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, version = {}, order = [];
+  var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, order = [];
   rows_(TAB.guides).forEach(function (r) {
     var name = String(r.Guide).trim(), who = String(r.Who || 'Member').trim().toLowerCase(), text = String(r.Text || '').trim();
-    if (!name) return;
-    version[name] = Math.max(version[name] || 0, Number(r.Version) || 0);
-    if (!sees[who] || !(String(r.Heading || '').trim() || text)) return;
+    if (!name || !sees[who] || !(String(r.Heading || '').trim() || text)) return;
     if (!by[name]) { by[name] = []; order.push(name); }
     by[name].push({ who: who, step: Number(r.Step) || 0, row: r._row, heading: String(r.Heading || '').trim(), text: text,
       target: String(r.Target || '').trim(), action: String(r.Action || '').trim() });
@@ -508,25 +594,25 @@ function guidesFor_(a) {
   var seen = {};
   rows_(TAB.guideViews).forEach(function (r) {
     if (r['Account ID'] !== a['Account ID']) return;
-    var g = String(r.Guide), v = Number(r.Version) || 0;
-    if (!seen[g] || v >= seen[g].version) seen[g] = { version: v, outcome: String(r.Outcome) };
+    var g = String(r.Guide), o = String(r.Outcome);
+    if (!seen[g] || o === 'Finished') seen[g] = o;   // Finished stands
   });
   return order.map(function (name) {
     var steps = by[name].sort(function (x, y) { return x.step - y.step || x.row - y.row; });
-    return { name: name, version: version[name], seen: seen[name] ? seen[name].version : 0, outcome: seen[name] ? seen[name].outcome : '',
+    return { name: name, seen: !!seen[name], outcome: seen[name] || '',
       steps: steps.map(function (s) { return { who: s.who, heading: s.heading, text: s.text, target: s.target, action: s.action }; }) };
   });
 }
-// A guide seen (|M1794): finished, or skipped (✕ or Skip), kept apart. One row per person, guide and version, changed in place.
+// A guide seen (|M1794): finished, or skipped (✕ or Skip), kept apart. One row per person and guide, changed in place.
 function guideSeen_(req) {
   return withLock_(function () {
     var a = accountOf_(req.token, true);
-    var name = String(req.guide || '').trim(), v = Number(req.version) || 0, outcome = req.outcome === 'Finished' ? 'Finished' : 'Skipped';
+    var name = String(req.guide || '').trim(), outcome = req.outcome === 'Finished' ? 'Finished' : 'Skipped';
     if (!guidesFor_(a).some(function (g) { return g.name === name; })) throw new Error('There\'s no guide by that name for you.');
-    var had = rows_(TAB.guideViews).filter(function (r) { return r['Account ID'] === a['Account ID'] && String(r.Guide) === name && Number(r.Version) === v; })[0];
-    // Finished stands: a guide finished, then replayed and closed early, stays Finished for that version.
-    if (had) { if (had.Outcome !== 'Finished') { set_(TAB.guideViews, had._row, 'Outcome', outcome); set_(TAB.guideViews, had._row, 'At', new Date()); } }
-    else append_(TAB.guideViews, { 'Account ID': a['Account ID'], Guide: name, Version: v, Outcome: outcome, At: new Date() });
+    var had = rows_(TAB.guideViews).filter(function (r) { return r['Account ID'] === a['Account ID'] && String(r.Guide) === name; });
+    // Finished stands: a guide finished, then replayed and closed early, stays Finished.
+    if (had.length) { if (!had.some(function (r) { return r.Outcome === 'Finished'; })) { set_(TAB.guideViews, had[0]._row, 'Outcome', outcome); set_(TAB.guideViews, had[0]._row, 'At', new Date()); } }
+    else append_(TAB.guideViews, { 'Account ID': a['Account ID'], Guide: name, Version: '', Outcome: outcome, At: new Date() });
     return { guides: guidesFor_(a) };
   });
 }
@@ -581,7 +667,15 @@ function meeting_(req) {
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   // Signed in, each item says how many documents it has, its watershed's included (|S9-P25); signed out, nothing.
   var docCount = me ? docCounter_() : null, results = results_(), live = me ? live_(me) : null;
-  return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, items: items.map(function (it) {
+  // The meeting's own, for members (|S9-P30): its setup, its session times, its notes about the whole meeting, and its opening.
+  var own = null;
+  if (me) {
+    var setup = setupFor_(body), mk = date + '|' + body;
+    var ownOut = function (key, title) { var r = results[key], o = { key: key, title: title, own: true, live: live[key] || [] }; if (r) { o.outcome = r.result; o.vote = r.vote; o.recorded = r; } return o; };
+    own = { setup: setup, times: timesFor_(date, body), meeting: ownOut(mk + '|meeting', 'The meeting'),
+      opening: setup.opening.map(function (o) { return ownOut(mk + '|opening|' + o.label, o.label); }) };
+  }
+  return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, own: own, items: items.map(function (it) {
     var out = Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,
       reactions: tally_(reactions, 'i:' + it.key, me), pin: pins[it.key] || '' });
     if (docCount) out.docs = docCount(it.key);

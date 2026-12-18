@@ -225,7 +225,9 @@
     ['item', 'An agenda item\'s card'], ['item-result', 'An item\'s result'],
     ['item-map', 'An item\'s 🗺️'], ['item-more', 'An item\'s ⋯'], ['menu-result', 'Record result, in ⋯'], ['menu-live', 'Report live, in ⋯'],
     ['live', 'An item\'s Reporting live section'], ['live-note', 'A note'], ['live-add', 'Add a note'], ['live-time', 'A note\'s day and time'],
-    ['live-post', 'Post'], ['live-change', 'Change, under a note'], ['live-remove', 'Remove, under a note']];
+    ['live-post', 'Post'], ['live-change', 'Change, under a note'], ['live-remove', 'Remove, under a note'],
+    ['session-times', 'The sessions and their times, in the meeting\'s heading'], ['meeting-notes', 'Meeting notes, in the meeting\'s heading'],
+    ['speakers', 'The speaker buttons over a note'], ['add-item', 'Add an item not on the agenda, in Meeting notes']];
   var GUIDE_ACTIONS = [['open:calendar', 'The calendar'], ['open:meeting', 'The latest meeting with an agenda'],
     ['open:item-menu', 'The first item\'s ⋯'], ['open:note-box', 'The first item\'s box for a note']];
   // A guide's page: Take the tour, then its steps to read, in order.
@@ -248,8 +250,7 @@
     if (isAdmin() && g.steps.some(function (s) { return s.who === 'archivist'; })) row.appendChild(button('Take it as an archivist', '', function () { startTour(g, { asArchivist: true }); }));
     head.appendChild(row);
     if (isAdmin()) {
-      head.appendChild(el('p', 'muted', g.version ? 'Version ' + g.version + ': it starts by itself once for each person who may read it and hasn\'t seen this version. Raise Version in the Guides tab to show it to everyone again.'
-        : 'No version: it starts only when someone opens it here. Give it a Version in the Guides tab to start it by itself.'));
+      head.appendChild(el('p', 'muted', 'It starts by itself once for each person who may read it; after that, from its pill or here.'));
       var ref = el('details', 'guide-ref');
       ref.appendChild(el('summary', null, 'Spots and actions for the Guides tab'));
       var sp = el('ul');
@@ -612,7 +613,7 @@
     if (!tour) return;
     if (e.key === 'Escape') endTour(false, 'Skipped');
   });
-  // Ends the tour. Finished or skipped is kept for this person and this version (|M1794), so it doesn't start by itself again.
+  // Ends the tour. Finished or skipped is kept for this person (|M1794), so it doesn't start by itself again.
   function endTour(quiet, outcome) {
     var t = tour;
     if (!t) return;
@@ -620,14 +621,14 @@
     t.el.remove();
     closeMenus();
     if (t.openedBox) { var cancel = spot('live-cancel'); if (cancel) cancel.click(); }
-    if (quiet || !t.record || !t.g.version) return;
-    t.g.seen = t.g.version; t.g.outcome = outcome;
-    api('guideSeen', { guide: t.g.name, version: t.g.version, outcome: outcome }).then(function (d) { if (d && d.guides) state.guides = d.guides; }, function () {});
+    if (quiet || !t.record) return;
+    t.g.seen = true; if (t.g.outcome !== 'Finished') t.g.outcome = outcome;
+    api('guideSeen', { guide: t.g.name, outcome: outcome }).then(function (d) { if (d && d.guides) state.guides = d.guides; }, function () {});
   }
-  // A guide with a version this person hasn't seen starts by itself, once (|M1794): an archivist's the first time they have the role.
+  // A guide this person hasn't seen starts by itself, once (|M1794, |Q1069 (a)): an archivist's the first time they have the role.
   function autoTour() {
     if (tour || !state.token || !state.guides) return;
-    var g = state.guides.filter(function (x) { return x.version > 0 && (x.seen || 0) < x.version && guideSteps(x).length; })[0];
+    var g = state.guides.filter(function (x) { return !x.seen && guideSteps(x).length; })[0];
     if (g) setTimeout(function () { if (!tour && state.token) startTour(g); }, 400);
   }
   function drawCalendar() {
@@ -726,6 +727,7 @@
   function drawMeeting(date, body, focus) {
     var v = $('view'), b = BODIES[body];
     v.textContent = '';
+    state.meet = null;
     var back = el('a', 'back', '← The calendar'); back.href = '#/';
     v.appendChild(back);
     var head = el('section', 'card');
@@ -749,6 +751,12 @@
         }));
         head.appendChild(row);
       }
+      // The meeting's own, for members (|S9-P30): in its heading, its sessions and its Meeting notes (|Q1071 (a), |C1400).
+      // Unless the page was drawn again meanwhile: then this answer is for a page no longer there.
+      if (d.own && items.parentNode) {
+        state.meet = { date: date, body: body, setup: d.own.setup, times: d.own.times };
+        meetingHead(head, d.own, date, body);
+      }
       // A report email's link opens the item's comments at the comment; the explorer's link only shows the item.
       var want = focus && focus.item ? date + '|' + body + '|' + focus.item : '', found = null;
       d.items.forEach(function (it) {
@@ -761,6 +769,123 @@
       if (found) { found.scrollIntoView({ block: 'start' }); if (!focus.comment) found.classList.add('flash'); }
     }, function (err) { failed(items, err); });
   }
+  /* ── The meeting's own (|S9-P30): settings from the Meeting setup tab, filled in by hand (|Q1062 (a)) ── */
+
+  // Round 2 (Dec 18): in the meeting's heading, not a card of its own above the agenda (|Q1071 (a), |C1400). Its sessions' times,
+  // then one line, Meeting notes, that opens to its notes about the whole meeting and, for an archivist or an admin, Add an item
+  // not on the agenda. The opening (prayer, pledge, minutes, the Mayor's message) waits for our talk on it (|Q1072).
+  function meetingHead(head, own, date, body) {
+    var rec = canRecord(), timed = Object.keys(own.times).length, notes = own.meeting.live.length;
+    if (rec || timed) {
+      var ses = spotted(el('div', 'sessions'), 'session-times');
+      head.appendChild(ses);
+      drawSessions(ses, date, body);
+    }
+    if (!rec && !notes) return;
+    var wrap = spotted(el('div', 'meeting-notes'), 'meeting-notes'), panel = el('div', 'meeting-panel');
+    panel.hidden = true;
+    var say = function () { return 'Meeting notes' + (notes ? ' (' + notes + ')' : '') + (panel.hidden ? ' ▸' : ' ▾'); };
+    var tg = button('', 'small link meeting-toggle', function () {
+      panel.hidden = !panel.hidden; tg.textContent = say(); tg.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+    tg.textContent = say(); tg.setAttribute('aria-expanded', 'false');
+    wrap.appendChild(tg); wrap.appendChild(panel);
+    head.appendChild(wrap);
+    panel.appendChild(liveBox(Object.assign({ date: date, body: body }, own.meeting), { always: true }).el);
+    if (rec) {
+      var addRow = el('div', 'add-item');
+      var ab = spotted(button('Add an item not on the agenda', 'small', function () {
+        addRow.textContent = '';
+        var ta = el('textarea'); ta.rows = 3; ta.maxLength = 3000; ta.placeholder = 'What it is, as it was put to the meeting'; ta.setAttribute('aria-label', 'The item');
+        var r = el('div', 'row');
+        var go = button('Add the item', 'small primary', function () {
+          act(go, 'Adding…', function () { return api('addMeetingItem', { date: date, body: body, subject: ta.value }); }, 'Added to the meeting.').then(function () {
+            state.meetings = null; route();
+          }, function () {});
+        });
+        r.appendChild(go); r.appendChild(button('Cancel', 'small', function () { addRow.textContent = ''; addRow.appendChild(ab); }));
+        addRow.appendChild(ta); addRow.appendChild(r);
+        ta.focus();
+      }), 'add-item');
+      addRow.appendChild(ab);
+      panel.appendChild(addRow);
+    }
+  }
+  // Each session on a line: its name, and when it was called to order and adjourned. An archivist taps to record now,
+  // and taps a time to change it or clear it.
+  function drawSessions(ses, date, body) {
+    var m = state.meet, rec = canRecord();
+    ses.textContent = '';
+    m.setup.sessions.forEach(function (x) {
+      var row = el('div', 'session'), t = m.times[x.name] || { start: 0, end: 0 };
+      if (!rec && !t.start) return;   // a member sees a session once it has a time
+      row.appendChild(el('strong', null, x.name));
+      if (rec && x.time && !t.start) row.appendChild(el('span', 'muted', 'usually ' + x.time));
+      [['start', 'Called to order'], ['end', 'Adjourned']].forEach(function (p) {
+        var ms = t[p[0]];
+        if (ms) {
+          var said = p[1] + ' ' + liveWhen(ms, date);
+          if (rec) row.appendChild(button(said, 'small link', function () { editTime(ses, row, x, p, ms, date, body); }));
+          else row.appendChild(el('span', 'muted', said));
+        } else if (rec && (p[0] === 'start' || t.start)) {
+          var b = button(p[1], 'small', function () {
+            act(b, 'Saving…', function () { return api('meetingTime', { date: date, body: body, session: x.name, which: p[0] }); }, null)
+              .then(function (r) { m.times = r.times; drawSessions(ses, date, body); timesChanged(); }, function () {});
+          });
+          row.appendChild(b);
+        }
+      });
+      ses.appendChild(row);
+    });
+  }
+  function editTime(ses, row, x, p, ms, date, body) {
+    var m = state.meet;
+    row.textContent = '';
+    row.appendChild(el('strong', null, x.name + ': ' + p[1].toLowerCase()));
+    var w = whenBox(ms), r = el('div', 'row');
+    var done = function (d) { m.times = d.times; drawSessions(ses, date, body); timesChanged(); };
+    var save = button('Save', 'small primary', function () {
+      act(save, 'Saving…', function () { return api('meetingTime', { date: date, body: body, session: x.name, which: p[0], at: w.ms() }); }, null).then(done, function () {});
+    });
+    var clear = button('Clear', 'small', function () {
+      act(clear, 'Clearing…', function () { return api('meetingTime', { date: date, body: body, session: x.name, which: p[0], clear: true }); }, null).then(done, function () {});
+    });
+    r.appendChild(save); r.appendChild(clear); r.appendChild(button('Cancel', 'small', function () { drawSessions(ses, date, body); }));
+    row.appendChild(w); row.appendChild(r);
+  }
+  // A session's time changed: every note on the page says its session again, at once (one being written is left as it is).
+  function timesChanged() { document.dispatchEvent(new Event('mcew-times')); }
+  // A note's session, by its time (|Q1064 (a)): the latest one called to order by then and not yet adjourned.
+  // Nothing when the body has a single session, as most do.
+  function sessionAt(ms) {
+    var m = state.meet;
+    if (!m || !m.setup || m.setup.sessions.length < 2) return '';
+    var best = '', from = 0;
+    m.setup.sessions.forEach(function (x) {
+      var t = m.times[x.name];
+      if (t && t.start && t.start <= ms + 6e4 && (!t.end || ms <= t.end + 6e4) && t.start >= from) { best = x.name; from = t.start; }
+    });
+    return best;
+  }
+  // Speakers (|Q1063 (a)): a tap puts "Label: " in the note where you're typing, on a line of its own.
+  function speakerRow(ta) {
+    var list = state.meet && state.meet.setup ? state.meet.setup.speakers : [];
+    if (!list.length) return null;
+    var row = spotted(el('div', 'speakers'), 'speakers');
+    list.forEach(function (x) {
+      var b = button(x.label, 'small speaker', function () {
+        var at = ta.selectionStart, v = ta.value, before = v.slice(0, at);
+        var add = (before && !/\n$/.test(before) ? '\n' : '') + x.label + ': ';
+        ta.value = before + add + v.slice(ta.selectionEnd);
+        ta.selectionStart = ta.selectionEnd = at + add.length;
+        ta.focus();
+      });
+      if (x.note) b.title = x.note;
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });   // the note keeps its place on a computer
+      row.appendChild(b);
+    });
+    return row;
+  }
   // The 🗺️'s words, for a screen reader and a long press; a draft pin, which only an admin sees, says so on the button too.
   function mapLabel(it) {
     if (!it.mapBtn) return;
@@ -769,13 +894,18 @@
     it.mapBtn.setAttribute('aria-label', say); it.mapBtn.title = say;
   }
   function itemCard(it) {
-    var c = spotted(el('article', 'card item'), 'item');
+    // The meeting's own (|S9-P30): a part of its opening, or its notes, laid out like an item, with no comments or documents.
+    // Its spots aren't the agenda item's, so a guide's "item" steps still find an agenda item.
+    var sp = function (e, name) { return it.own ? e : spotted(e, name); };
+    var c = spotted(el('article', 'card item' + (it.own ? ' own' : '')), it.own ? 'opening' : 'item');
     c.id = 'item-' + it.key.replace(/[^A-Za-z0-9]+/g, '-');
-    var top = el('div', 'item-top');
-    top.appendChild(el('span', 'num', it.item ? 'Item ' + it.item : 'Item'));
-    if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
+    var top = el('div', 'item-top'), added = /^A\d+$/.test(String(it.item || ''));
+    top.appendChild(el('span', 'num', it.own ? it.title : added ? 'Added' : it.item ? 'Item ' + it.item : 'Item'));
+    // An item that came up at the meeting (|S9-P30, your c) says so where a case number would be.
+    if (added) top.appendChild(el('span', 'case added', 'Not on the published agenda'));
+    else if (it.caseId) top.appendChild(el('span', 'case', it.caseId));
     // The right of the top line, kept together (|S9-U31): the result, then 🗺️ and ⋯. On a narrow phone it moves down as one, still on the right.
-    var right = el('span', 'item-right'), oc = spotted(el('span', 'outcome'), 'item-result');
+    var right = el('span', 'item-right'), oc = sp(el('span', 'outcome'), 'item-result');
     right.appendChild(oc);
     top.appendChild(right);
     showOutcome(oc, it);
@@ -785,7 +915,7 @@
     var recorder = canRecord() && !/^ev\|/.test(it.key);
     var live = Array.isArray(it.live) ? liveBox(it) : null;
     var tools = el('span', 'item-tools');
-    if (it.pin === 'Approved' || isAdmin()) {
+    if (!it.own && (it.pin === 'Approved' || isAdmin())) {
       it.mapBtn = spotted(button('🗺️', 'small map-btn', function () { closeMenus(); openMap(it); }), 'item-map');
       mapLabel(it);
       tools.appendChild(it.mapBtn);
@@ -795,7 +925,7 @@
       var anchor = el('span', 'menu-anchor'), menu = el('div', 'menu'); menu.hidden = true;
       menu.setAttribute('role', 'menu');
       var closeMenu = function () { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); };
-      var rb = spotted(button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
+      var rb = sp(button(it.recorded ? 'Change result' : 'Record result', 'small', function () {
         closeMenu();
         openResult(it, function (d) {
           it.outcome = d.outcome; it.vote = d.vote; it.recorded = d.recorded;
@@ -803,14 +933,14 @@
           rb.textContent = it.recorded ? 'Change result' : 'Record result';
         });
       }), 'menu-result');
-      menu.appendChild(rb);
-      if (live) menu.appendChild(spotted(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
+      if (!/\|meeting$/.test(it.key)) menu.appendChild(rb);   // the meeting's own notes have no result
+      if (live) menu.appendChild(sp(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
       [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
       var more = spotted(button('⋯', 'small more', function () {
         var open = menu.hidden;
         closeMenus();
         menu.hidden = !open; more.setAttribute('aria-expanded', String(open));
-      }), 'item-more');
+      }), it.own ? 'opening-more' : 'item-more');
       more.setAttribute('aria-label', 'More'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-haspopup', 'menu');
       anchor.appendChild(more); anchor.appendChild(menu);
       tools.appendChild(anchor);
@@ -822,6 +952,7 @@
     if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
     // Reporting live (your Dec 12 answer): between the item's words and its comments and documents; members only.
     if (live) c.appendChild(live.el);
+    if (it.own) return c;
     var end = talk(c, it.key, it.reactions, it.comments);
     // Documents (|S9-P25): for members only. Signed out, the item says nothing about them.
     if (typeof it.docs === 'number') {
@@ -1662,13 +1793,15 @@
     day.addEventListener('input', function () { w.touched = true; }); at.addEventListener('input', function () { w.touched = true; });
     return w;
   }
-  function liveBox(it) {
+  function liveBox(it, opts) {
     var box = spotted(el('section', 'live'), 'live'), composing = false, lastWhen = null;   // a time picked by hand stays for the next note
+    var onTimes = function () { if (!document.contains(box)) document.removeEventListener('mcew-times', onTimes); else if (!composing) draw(); };
+    document.addEventListener('mcew-times', onTimes);
     box.setAttribute('aria-label', 'Reporting live');
     function draw(focus) {
       box.textContent = '';
       var notes = it.live || [], may = canRecord();
-      box.hidden = !notes.length && !(composing && may);
+      box.hidden = !notes.length && !(composing && may) && !(opts && opts.always && may);   // always: the meeting's own notes
       if (box.hidden) return;
       var head = el('div', 'live-head');
       head.appendChild(el('span', 'live-dot'));
@@ -1676,7 +1809,8 @@
       box.appendChild(head);
       notes.forEach(function (n) {
         var row = spotted(el('div', 'live-note'), 'live-note');
-        row.appendChild(el('div', 'live-meta', liveWhen(n.at, it.date) + (n.by ? ' · ' + n.by : '') + (n.edited ? ' · changed' : '')));
+        var sess = sessionAt(n.at);   // its session, by its time (|Q1064 (a)): nothing typed
+        row.appendChild(el('div', 'live-meta', liveWhen(n.at, it.date) + (sess ? ' · ' + sess : '') + (n.by ? ' · ' + n.by : '') + (n.edited ? ' · changed' : '')));
         var words = el('p', 'live-text', n.text);
         row.appendChild(words);
         if (n.mine && may) {
@@ -1715,6 +1849,8 @@
       }), 'live-post');
       row.appendChild(post);
       row.appendChild(spotted(button('Cancel', 'small', function () { composing = false; lastWhen = null; draw(); }), 'live-cancel'));
+      var who = speakerRow(ta);
+      if (who) form.appendChild(who);
       form.appendChild(ta); form.appendChild(when); form.appendChild(row); form.appendChild(err);
       box.appendChild(form);
       if (focus && box.isConnected) ta.focus();

@@ -268,3 +268,17 @@ a.btn { text-decoration: none; display: inline-block; }
 .reader-note { font-weight: 700; margin: 12px 0 6px; }
 .reader-items { padding-left: 0; list-style: none; margin: 8px 0 12px; }
 .reader-items li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 0.92rem; }
+/* The meeting's own (|S9-P30, round 2): in the meeting's heading, its sessions and a Meeting notes line that opens; and the
+   speaker buttons over a note. */
+.sessions { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 0; font-size: 0.92rem; }
+.session { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.session .live-when { width: 100%; }
+.meeting-notes { margin-top: 8px; }
+.meeting-toggle { padding-left: 0; font-weight: 700; }
+.meeting-panel { margin-top: 4px; }
+.meeting-panel .live { margin-top: 4px; }
+.item-top .case.added { font-family: inherit; font-style: italic; }
+.add-item { margin-top: 10px; }
+.add-item textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
+.speakers { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.speakers .speaker { padding: 4px 10px; font-size: 0.85rem; }
