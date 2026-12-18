@@ -638,13 +638,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
     // The Archivist guide's tour (|S9-U31, Coalition Builder's pattern from MoCiSN, |M1794): it starts by itself the first time she has the role.
-    const tourStep = async n => { await pg.waitForFunction(n => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy') && t.querySelector('.tour-count').textContent.endsWith(' ' + n + ' / 8'); }, n); await pg.waitForTimeout(150); };
+    const tourStep = async n => { await pg.waitForFunction(n => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy') && !t.classList.contains('waiting') && t.querySelector('.tour-count').textContent.endsWith(' ' + n + ' / 8'); }, n); await pg.waitForTimeout(150); };
     const onSpot = name => pg.evaluate(name => {
       const t = document.getElementById('tour'), h = t.querySelector('.tour-hole').getBoundingClientRect(), c = t.querySelector('.tour-card').getBoundingClientRect();
       const s = [...document.querySelectorAll('[data-guide="' + name + '"]')].find(e => { const r = e.getBoundingClientRect(); return r.width || r.height; });
       const r = s && s.getBoundingClientRect(), vw = document.documentElement.clientWidth;
       return { head: t.querySelector('h2').textContent, on: !!r && !t.classList.contains('centred') && Math.abs(h.left - (r.left - 6)) < 2 && Math.abs(h.top - (r.top - 6)) < 2 && Math.abs(h.width - (r.width + 12)) < 2,
-        cardIn: c.left >= 0 && c.right <= vw && c.top >= 0 && c.bottom <= innerHeight, hash: location.hash };
+        // On screen, and clear of the lit spot (|C1389): the card covers nothing it points at.
+        cardIn: c.left >= 0 && c.right <= vw && c.top >= 0 && c.bottom <= innerHeight && (c.bottom <= h.top + 1 || c.top >= h.bottom - 1 || c.right <= h.left + 1 || c.left >= h.right - 1),
+        hash: location.hash, rects: { hole: [h.top, h.bottom, h.left, h.right].map(Math.round), card: [c.top, c.bottom, c.left, c.right].map(Math.round), spot: r && [r.top, r.bottom, r.left, r.right].map(Math.round), vh: innerHeight, sy: Math.round(scrollY), docH: document.documentElement.scrollHeight } };
     }, name);
     const tourNext = async n => { await pg.click('#tour .tour-row .primary'); await tourStep(n); };
     await tourStep(1);
@@ -655,7 +657,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Next: "This guide, any time", the spotlight on her Archivist guide pill', at.head === 'This guide, any time' && at.on && at.cardIn, at);
     await tourNext(3);
     at = await onSpot('item');
-    check('…"An agenda item": it opens the latest meeting with an agenda, the spotlight on its first item', at.head === 'An agenda item' && at.on && /^#\/m\//.test(at.hash), at);
+    check('…"An agenda item": it opens the latest meeting with an agenda, the spotlight on its first item', at.head === 'An agenda item' && at.on && at.cardIn && /^#\/m\//.test(at.hash), at);
     await tourNext(4);
     at = await onSpot('item-more');
     check('…"Your tools": on the item\'s ⋯', at.head === 'Your tools' && at.on && at.cardIn, at);
@@ -664,7 +666,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('…"Record a result": ⋯ opened, the spotlight on Record result, the card on screen', at.head === 'Record a result' && at.on && at.cardIn && (await pg.$$('#tour li')).length === 2, at);
     await tourNext(6);
     at = await onSpot('menu-live');
-    check('…"Report live": on Report live, the menu still open', at.head === 'Report live' && at.on, at);
+    check('…"Report live": on Report live, the menu still open', at.head === 'Report live' && at.on && at.cardIn, at);
     await tourNext(7);
     at = await onSpot('live-time');
     check('…"A note\'s day and time": the note box opened, the spotlight on its day and time', at.head === 'A note\'s day and time' && at.on && at.cardIn, at);
@@ -698,6 +700,31 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForFunction(() => !document.getElementById('tour'));
     await pg.waitForFunction(() => true);
     check('…Take the tour replays it; Escape closes it, and Finished stands', views().find(r => r[0] === anaId)[3] === 'Finished', views());
+    // Round 3 (|C1389): words made longer, as an admin might write them, and the card still covers nothing it points at, on a phone;
+    // and while the meeting loads, the card says so on the dimmed page.
+    const gRows3 = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Guides.data, gText3 = gRows3.map(r => r[4]);
+    gRows3.slice(1).forEach(r => { r[4] = r[4] + '\n' + 'These words were made longer, the way an admin might write them, to see that the card keeps clear of what it points at. '.repeat(2); });
+    await pg.goto(SITE + '#/guide/Archivist'); await pg.reload(); await pg.waitForSelector('.guide-step');
+    await pg.click('.guide .btn >> text=Take the tour');
+    await tourStep(1);
+    await tourNext(2);
+    const longAt = [await onSpot('guide-pill')];
+    slow = 1200;
+    await pg.click('#tour .tour-row .primary');
+    await pg.waitForSelector('#tour .tour-wait');
+    const waitSaid = await pg.evaluate(() => ({ say: document.querySelector('#tour .tour-wait').textContent, head: document.querySelector('#tour h2').textContent,
+      centred: document.getElementById('tour').classList.contains('centred') }));
+    await shot(pg, '26-tour-waiting');
+    await tourStep(3);
+    slow = 0;
+    check('while the meeting loads, the dimmed page says "Opening the meeting…" under the step\'s heading', waitSaid.say === 'Opening the meeting…' && waitSaid.head === 'An agenda item' && waitSaid.centred, waitSaid);
+    longAt.push(await onSpot('item'));
+    for (const [n, name] of [[4, 'item-more'], [5, 'menu-result'], [6, 'menu-live'], [7, 'live-time']]) { await tourNext(n); longAt.push(await onSpot(name)); }
+    await shot(pg, '27-tour-long');
+    check('with longer words, every step\'s card is on screen and covers nothing it points at', longAt.every(x => x.on && x.cardIn), longAt.filter(x => !(x.on && x.cardIn)).map(x => [x.head, x.on, x.cardIn, x.rects]));
+    await pg.keyboard.press('Escape');
+    await pg.waitForFunction(() => !document.getElementById('tour'));
+    gRows3.forEach((r, i) => { r[4] = gText3[i]; });
     await pg.goto(SITE + '#/guide/Archivist'); await pg.waitForSelector('.guide-step');
     check('on a phone, the guide doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await shot(pg, '22-guide');

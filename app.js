@@ -520,16 +520,32 @@
     var t = tour;
     if (!t) return;
     var s = t.steps[t.i], n = ++t.n;
+    t.placed = false;
     t.el.classList.add('busy');
+    // A step that has to open something first (the agenda, loading) says so on the dimmed page, not a blank wait (|C1389).
+    var waitSay = setTimeout(function () { if (tour === t && t.n === n) drawWaiting(s); }, 250);
     tourAction(s.action).then(function () { return s.target ? waitFor(function () { return spot(s.target); }, 1500) : null; }).then(function (target) {
+      clearTimeout(waitSay);
       if (tour !== t || t.n !== n) return;
       t.target = target || null;
-      if (target) target.scrollIntoView({ block: 'center' });
       drawStep(s);
-      t.el.classList.remove('busy');
+      t.el.classList.remove('busy'); t.el.classList.remove('waiting');
       placeTour();
       setTimeout(placeTour, 80);
     });
+  }
+  function drawWaiting(s) {
+    var t = tour, c = t.card;
+    c.textContent = '';
+    var x = button('✕', 'small tour-x', function () { endTour(false, 'Skipped'); });
+    x.setAttribute('aria-label', 'Close the guide');
+    c.appendChild(x);
+    c.appendChild(el('p', 'tour-count', t.g.name + ' guide · ' + (t.i + 1) + ' / ' + t.steps.length));
+    if (s.heading) c.appendChild(el('h2', null, s.heading));
+    c.appendChild(el('p', 'tour-wait', /^open:(meeting|item-menu|note-box)$/.test(s.action) ? 'Opening the meeting…' : s.action === 'open:calendar' ? 'Opening the calendar…' : 'One moment…'));
+    t.target = null;
+    t.el.classList.remove('busy'); t.el.classList.add('waiting');
+    placeTour();
   }
   function drawStep(s) {
     var t = tour, c = t.card, last = t.i === t.steps.length - 1;
@@ -547,21 +563,47 @@
     c.appendChild(row);
     try { next.focus({ preventScroll: true }); } catch (e) { next.focus(); }
   }
+  // Where the card goes (|C1389): where it covers nothing it points at, however long its words. Below the spot, above it, or
+  // beside it, whichever has room for the card as tall as its words make it. With room nowhere, the page first moves the spot
+  // so the two fit; a spot taller than the room left is lit only from its top, with the card under the lit part.
   function placeTour() {
     var t = tour;
     if (!t) return;
-    var vw = document.documentElement.clientWidth, vh = window.innerHeight, card = t.card, hole = t.hole;
+    var M = 12, G = 12, P = 6, vw = document.documentElement.clientWidth, vh = window.innerHeight, card = t.card, hole = t.hole;
     var r = t.target && document.contains(t.target) ? t.target.getBoundingClientRect() : null;
     t.el.classList.toggle('centred', !r);
-    if (r) { hole.style.left = (r.left - 6) + 'px'; hole.style.top = (r.top - 6) + 'px'; hole.style.width = (r.width + 12) + 'px'; hole.style.height = (r.height + 12) + 'px'; }
+    card.style.maxHeight = '';
     var cw = card.offsetWidth, ch = card.offsetHeight, left, top;
-    if (!r) { left = (vw - cw) / 2; top = Math.max(12, (vh - ch) / 2); }
-    else {
-      left = Math.min(Math.max(12, r.left + r.width / 2 - cw / 2), vw - cw - 12);
-      top = r.bottom + 14;
-      if (top + ch > vh - 12) top = r.top - ch - 14;
-      if (top < 12) top = Math.max(12, vh - ch - 12);
+    if (!r) {
+      card.style.left = Math.round((vw - cw) / 2) + 'px'; card.style.top = Math.round(Math.max(M, (vh - ch) / 2)) + 'px';
+      return;
     }
+    var below = function (x) { return x.bottom + P + G + ch <= vh - M; }, above = function (x) { return x.top - P - G - ch >= M; };
+    var right = function (x) { return x.right + P + G + cw <= vw - M; }, leftSide = function (x) { return x.left - P - G - cw >= M; };
+    var onScreen = function (x) { return x.top - P >= 0 && x.bottom + P <= vh; };
+    if (!t.placed) {   // once a step: bring the spot on screen, and make room for the card when there's none
+      t.placed = true;
+      if (!onScreen(r) || !(below(r) || above(r) || right(r) || leftSide(r))) {
+        var pair = r.height + 2 * P + G + ch;
+        var want = pair + 2 * M <= vh ? (vh - pair) / 2 + P : M + P;   // the spot and the card centred together, or the spot at the top
+        window.scrollBy(0, r.top - want);
+        r = t.target.getBoundingClientRect();
+      }
+    }
+    var holeH = r.height + 2 * P, mid = function () { return Math.min(Math.max(M, r.left + r.width / 2 - cw / 2), vw - cw - M); };
+    if (below(r)) { left = mid(); top = r.bottom + P + G; }
+    else if (above(r)) { left = mid(); top = r.top - P - G - ch; }
+    else if (right(r)) { left = r.right + P + G; top = Math.min(Math.max(M, r.top - P), vh - ch - M); }
+    else if (leftSide(r)) { left = r.left - P - G - cw; top = Math.min(Math.max(M, r.top - P), vh - ch - M); }
+    else {
+      // The spot is taller than the room the card leaves: light its top part, and put the card under it. A card that would
+      // leave almost nothing lit gives up some height and scrolls inside instead.
+      var ht = r.top - P;
+      if (vh - M - ch - G - Math.max(M, ht) < 80) { card.style.maxHeight = Math.round(vh * 0.45) + 'px'; ch = card.offsetHeight; }
+      holeH = Math.max(40, vh - M - ch - G - ht);
+      left = mid(); top = ht + holeH + G;
+    }
+    hole.style.left = (r.left - P) + 'px'; hole.style.top = (r.top - P) + 'px'; hole.style.width = (r.width + 2 * P) + 'px'; hole.style.height = holeH + 'px';
     card.style.left = Math.round(left) + 'px'; card.style.top = Math.round(top) + 'px';
   }
   window.addEventListener('resize', placeTour);

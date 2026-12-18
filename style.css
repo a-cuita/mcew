@@ -248,6 +248,8 @@ a.btn { text-decoration: none; display: inline-block; }
 .tour-hole { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55); pointer-events: none; }
 .tour.centred .tour-hole { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; }
 .tour.busy .tour-card { visibility: hidden; }
+.tour-card { overflow: auto; }
+.tour-wait { color: var(--dim); font-style: italic; }
 .tour-card { position: fixed; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; background: var(--card); color: var(--text);
   border-radius: 14px; padding: 12px 16px 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3); }
 .tour-card h2 { font-size: 1.05rem; margin: 0 0 6px; padding-right: 30px; }
