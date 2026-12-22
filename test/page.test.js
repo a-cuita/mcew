@@ -457,10 +457,18 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
 
     // Documents (|S9-P25): nothing for visitors; a member shares; an admin approves, adds a big file by hand, and places.
     let later = NOW;   // the stand-in's clock moves on 16 minutes a sign-in, past the limit of 3 codes in 15 minutes
+    let signInVeil = null;
     const signIn = async (pg, email) => {
       g.__clock(later += 16 * 6e4);
       await pg.click('#who .btn');
-      await pg.fill('#si-email', email); await pg.click('#si-go');
+      await pg.fill('#si-email', email);
+      if (!signInVeil) {   // the first time: Send code dims the screen while it waits (|S0-U40)
+        slow = 800; await pg.click('#si-go');
+        await pg.waitForSelector('.working-veil:not([hidden])');
+        signInVeil = await pg.textContent('.working-veil');
+        await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
+        check('signing in: Send code dims and blurs the screen with "Sending the code…" while it waits', signInVeil === 'Sending the code…', signInVeil);
+      } else await pg.click('#si-go');
       await pg.waitForSelector('#si-code-row:not([hidden])');
       await pg.fill('#si-code', g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1]); await pg.click('#si-go');
       await pg.waitForSelector('#signin', { state: 'hidden' });
@@ -650,6 +658,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     }, name);
     const tourNext = async n => { await pg.click('#tour .tour-row .primary'); await tourStep(n); };
     await tourStep(1);
+    const tourLook = await pg.$eval('#tour .tour-card', c => { const cs = getComputedStyle(c); return cs.backgroundColor + '|' + cs.boxShadow; });
+    check('the tour\'s card is amber, its own color, with an amber ring, so it never reads as one of the page\'s cards', /^rgb\(254, 243, 199\)\|rgb\(245, 158, 11\) 0px 0px 0px 2px/.test(tourLook), tourLook);
     check('an archivist\'s first sign-in: the Archivist guide\'s tour starts by itself, thirteen steps, the first in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 13' &&
       (await pg.textContent('#tour h2')) === 'Welcome, archivist' && await pg.evaluate(() => document.getElementById('tour').classList.contains('centred')) && (await pg.textContent('#tour .tour-row')) === 'SkipNext', null);
     await tourNext(2);

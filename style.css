@@ -1,9 +1,11 @@
 /* MCEW's public page. Phone first; light and dark. */
 :root { --bg: #f6f7f9; --card: #ffffff; --text: #1f2933; --dim: #5f6b7a; --line: #d9dee5; --accent: #1d4ed8; --err: #b42318;
-  --cc: #1d4ed8; --cc-bg: #e0e9ff; --pc: #047857; --pc-bg: #d9f5ea; --boa: #b45309; --boa-bg: #fdecd3; --ev: #6d28d9; --ev-bg: #ede9fe; --today: #fff7d6; }
+  --cc: #1d4ed8; --cc-bg: #e0e9ff; --pc: #047857; --pc-bg: #d9f5ea; --boa: #b45309; --boa-bg: #fdecd3; --ev: #6d28d9; --ev-bg: #ede9fe; --today: #fff7d6;
+  --tour-bg: #fef3c7; --tour-text: #422006; --tour-line: #f59e0b; --tour-dim: #92400e; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #111418; --card: #1a1f26; --text: #e6e9ee; --dim: #9aa5b4; --line: #2c333d; --accent: #7aa2ff; --err: #ff8a80;
-    --cc: #9db8ff; --cc-bg: #1e2a4a; --pc: #6fe0b8; --pc-bg: #133b30; --boa: #f5b467; --boa-bg: #42301a; --ev: #c4b5fd; --ev-bg: #2e1f4f; --today: #2e2a17; }
+    --cc: #9db8ff; --cc-bg: #1e2a4a; --pc: #6fe0b8; --pc-bg: #133b30; --boa: #f5b467; --boa-bg: #42301a; --ev: #c4b5fd; --ev-bg: #2e1f4f; --today: #2e2a17;
+    --tour-bg: #3a2a0a; --tour-text: #fde68a; --tour-line: #d97706; --tour-dim: #fcd34d; }
 }
 * { box-sizing: border-box; }
 /* Hidden means hidden, whatever a rule below says about display (the sign-in form showed all three of its fields at once). */
@@ -249,13 +251,14 @@ a.btn { text-decoration: none; display: inline-block; }
 .tour.centred .tour-hole { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; }
 .tour.busy .tour-card { visibility: hidden; }
 .tour-card { overflow: auto; }
-.tour-wait { color: var(--dim); font-style: italic; }
-.tour-card { position: fixed; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; background: var(--card); color: var(--text);
-  border-radius: 14px; padding: 12px 16px 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3); }
+.tour-wait { color: var(--tour-dim); font-style: italic; }
+/* The tour's card in its own color (Dec 22, Jeremy's ask), amber, so it never reads as one of the page's cards. */
+.tour-card { position: fixed; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; background: var(--tour-bg); color: var(--tour-text);
+  border-radius: 14px; padding: 12px 16px 12px; box-shadow: 0 0 0 2px var(--tour-line), 0 12px 32px rgba(0, 0, 0, 0.3); }   /* the ring takes no room */
 .tour-card h2 { font-size: 1.05rem; margin: 0 0 6px; padding-right: 30px; }
 .tour-card p { margin: 0 0 8px; }
 .tour-card ul { margin: 0 0 8px; padding-left: 20px; }
-.tour-count { font-size: 0.78rem; font-weight: 700; color: var(--dim); padding-right: 30px; }
+.tour-count { font-size: 0.78rem; font-weight: 700; color: var(--tour-dim); padding-right: 30px; }
 .tour-x { position: absolute; top: 8px; right: 8px; padding: 2px 8px; }
 .tour-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .guide .row { margin-top: 8px; }

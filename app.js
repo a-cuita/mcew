@@ -145,7 +145,8 @@
     e.preventDefault();
     var go = $('si-go'), email = $('si-email').value.trim();
     go.disabled = true; $('si-err').textContent = '';
-    var done = function () { go.disabled = false; };
+    var lift = cover(si.step === 'email' ? 'Sending the code…' : 'Signing in…');   // the screen dims while it waits (|S0-U40)
+    var done = function () { lift(); go.disabled = false; };
     if (si.step === 'email') {
       api('askCode', { email: email }).then(function (d) {
         si.step = 'code';
