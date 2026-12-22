@@ -1924,7 +1924,8 @@
       if (who) form.appendChild(who);
       form.appendChild(ta); form.appendChild(when); form.appendChild(row); form.appendChild(err);
       box.appendChild(form);
-      if (focus && box.isConnected) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
+      // Not while the tour opened it (|C1483): on a phone, the keyboard would come up and throw the tour off.
+      if (focus && box.isConnected && !tour) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
     }
     draw();
     return { el: box, compose: function () { composing = true; draw(true); box.scrollIntoView({ block: 'nearest' }); } };

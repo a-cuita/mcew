@@ -693,6 +693,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await tourNext(11);
     at = await onSpot('live-time');
     check('…"A note\'s day and time": the note box opened, the spotlight on its day and time', at.head === 'A note\'s day and time' && at.on && at.cardIn, at);
+    check('…and the box isn\'t focused, so a phone\'s keyboard doesn\'t come up and throw the tour off (|C1483)', await pg.evaluate(() => !document.activeElement || !/^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)), await pg.evaluate(() => document.activeElement && document.activeElement.tagName));
     await shot(pg, '23-tour');
     await tourNext(12);
     at = await onSpot('speakers');
