@@ -22,14 +22,29 @@
   function button(label, cls, go) { var b = el('button', 'btn ' + (cls || ''), label); b.type = 'button'; b.addEventListener('click', go); return b; }
   // A press that waits on the backend shows it at once (|C1294): the button says what it's doing and
   // can't be pressed twice, and a notice says when it's done, or what went wrong.
+  // Every press that waits on the server (|S0-U40): the whole screen dims and blurs at once, with what's happening in the middle,
+  // and nothing can be pressed until the answer comes; after 20 seconds presses work again, so a slow signal never leaves it stuck.
+  var veil = null, veilTimer = null, waiting = 0;
+  function cover(label) {
+    if (!veil) { veil = el('div', 'working-veil'); veil.setAttribute('role', 'status'); veil.appendChild(el('div', 'working-box')); document.body.appendChild(veil); }
+    waiting++;
+    veil.firstChild.textContent = label || 'Working…';
+    veil.hidden = false;
+    clearTimeout(veilTimer);
+    veilTimer = setTimeout(function () { waiting = 0; veil.hidden = true; }, 20000);
+    var done = false;
+    return function () { if (done) return; done = true; waiting = Math.max(0, waiting - 1); if (!waiting) { clearTimeout(veilTimer); veil.hidden = true; } };
+  }
   function act(b, doing, work, done) {
-    var was = b.textContent;
+    var was = b.textContent, lift = cover(doing);
     b.disabled = true; b.classList.add('busy'); if (doing) b.textContent = doing;
     return work().then(function (d) {
+      lift();
       b.classList.remove('busy'); b.disabled = false; b.textContent = was;
       if (done) toast(typeof done === 'function' ? done(d) : done);
       return d;
     }, function (err) {
+      lift();
       b.classList.remove('busy'); b.disabled = false; b.textContent = was;
       toast(err.message || 'Something went wrong. Try again.', true);
       throw err;
@@ -227,7 +242,9 @@
     ['live', 'An item\'s Reporting live section'], ['live-note', 'A note'], ['live-add', 'Add a note'], ['live-time', 'A note\'s day and time'],
     ['live-post', 'Post'], ['live-change', 'Change, under a note'], ['live-remove', 'Remove, under a note'],
     ['session-times', 'The sessions and their times, in the meeting\'s heading'], ['meeting-notes', 'Meeting notes, in the meeting\'s heading'],
-    ['speakers', 'The speaker buttons over a note'], ['add-item', 'Add an item not on the agenda, in Meeting notes']];
+    ['speakers', 'The speaker buttons over a note'], ['add-item', 'Add an item not on the agenda, in Meeting notes'],
+    ['opening-line', 'A line of the opening in the heading, like the prayer'], ['opening', 'A card of the opening, like the minutes'],
+    ['note-starter', 'A button in Meeting notes that starts a note, like the Mayor\'s message']];
   var GUIDE_ACTIONS = [['open:calendar', 'The calendar'], ['open:meeting', 'The latest meeting with an agenda'],
     ['open:item-menu', 'The first item\'s ⋯'], ['open:note-box', 'The first item\'s box for a note']];
   // A guide's page: Take the tour, then its steps to read, in order.
@@ -756,6 +773,10 @@
       if (d.own && items.parentNode) {
         state.meet = { date: date, body: body, setup: d.own.setup, times: d.own.times };
         meetingHead(head, d.own, date, body);
+        // A part of the opening kept as a Card (the minutes, |Q1075 (a)): a card of its own before item 1, with an item's tools.
+        if (!d.pending) d.own.opening.forEach(function (o) {
+          if (o.kept === 'card') items.appendChild(itemCard(Object.assign({ date: date, body: body }, o)));
+        });
       }
       // A report email's link opens the item's comments at the comment; the explorer's link only shows the item.
       var want = focus && focus.item ? date + '|' + body + '|' + focus.item : '', found = null;
@@ -781,6 +802,10 @@
       head.appendChild(ses);
       drawSessions(ses, date, body);
     }
+    // The opening (Dec 22, your |Q1073 to |Q1077): each part as the Meeting setup tab keeps it. A Line in the heading (the prayer),
+    // a Card before item 1 (the minutes, drawn with the items), a Note's button in Meeting notes (the Mayor's message); Left out, nothing.
+    own.opening.forEach(function (o) { if (o.kept === 'line') openingLine(head, o, date, body); });
+    var starters = own.opening.filter(function (o) { return o.kept === 'note'; }).map(function (o) { return o.title; });
     if (!rec && !notes) return;
     var wrap = spotted(el('div', 'meeting-notes'), 'meeting-notes'), panel = el('div', 'meeting-panel');
     panel.hidden = true;
@@ -791,7 +816,7 @@
     tg.textContent = say(); tg.setAttribute('aria-expanded', 'false');
     wrap.appendChild(tg); wrap.appendChild(panel);
     head.appendChild(wrap);
-    panel.appendChild(liveBox(Object.assign({ date: date, body: body }, own.meeting), { always: true }).el);
+    panel.appendChild(liveBox(Object.assign({ date: date, body: body }, own.meeting), { always: true, starters: starters }).el);
     if (rec) {
       var addRow = el('div', 'add-item');
       var ab = spotted(button('Add an item not on the agenda', 'small', function () {
@@ -810,6 +835,40 @@
       addRow.appendChild(ab);
       panel.appendChild(addRow);
     }
+  }
+  // A part of the opening kept as a Line (the prayer, |Q1073 (a)): who gave it, and nothing else. An archivist taps a member's
+  // button, or types a guest's name and presses Save; Change puts the buttons back. It's kept as a note on the part, the latest
+  // standing; a member sees the line once it's filled in.
+  function openingLine(head, o, date, body) {
+    var row = spotted(el('div', 'opening-line'), 'opening-line');
+    head.appendChild(row);
+    var latest = function () { return (o.live || []).slice().sort(function (x, y) { return x.at - y.at; }).pop(); };
+    function save(name, b) {
+      act(b, 'Saving…', function () { return api('addLive', { item: o.key, text: name, at: Date.now() }); }, 'Saved.').then(function (d) { o.live = d.live; draw(false); }, function () {});
+    }
+    function draw(editing) {
+      row.textContent = '';
+      var now = latest(), rec = canRecord();
+      if (!now && !rec) { row.hidden = true; return; }
+      row.hidden = false;
+      row.appendChild(el('strong', null, o.title + ':'));
+      if (now && !editing) {
+        row.appendChild(el('span', 'opening-who', now.text));
+        if (rec) row.appendChild(button('Change', 'small link', function () { draw(true); }));
+        return;
+      }
+      var list = state.meet && state.meet.setup ? state.meet.setup.speakers.filter(function (x) { return x.member; }) : [];
+      var btns = el('div', 'speakers opening-members');
+      list.forEach(function (x) { var b = button(x.label, 'small speaker', function () { save(x.label, b); }); if (x.note) b.title = x.note; btns.appendChild(b); });
+      row.appendChild(btns);
+      var guest = el('input'); guest.type = 'text'; guest.maxLength = 120; guest.placeholder = 'Or a guest\'s name'; guest.setAttribute('aria-label', 'A guest\'s name');
+      var r = el('div', 'row');
+      var go = button('Save', 'small primary', function () { if (guest.value.trim()) save(guest.value.trim(), go); else guest.focus(); });
+      r.appendChild(guest); r.appendChild(go);
+      if (now) r.appendChild(button('Cancel', 'small', function () { draw(false); }));
+      row.appendChild(r);
+    }
+    draw(false);
   }
   // Each session on a line: its name, and when it was called to order and adjourned. An archivist taps to record now,
   // and taps a time to change it or clear it.
@@ -868,10 +927,10 @@
     return best;
   }
   // Speakers (|Q1063 (a)): a tap puts "Label: " in the note where you're typing, on a line of its own.
-  function speakerRow(ta) {
-    var list = state.meet && state.meet.setup ? state.meet.setup.speakers : [];
+  function speakerRow(ta, given, spot) {
+    var list = given || (state.meet && state.meet.setup ? state.meet.setup.speakers : []);
     if (!list.length) return null;
-    var row = spotted(el('div', 'speakers'), 'speakers');
+    var row = spotted(el('div', given ? 'starters' : 'speakers'), spot || 'speakers');
     list.forEach(function (x) {
       var b = button(x.label, 'small speaker', function () {
         var at = ta.selectionStart, v = ta.value, before = v.slice(0, at);
@@ -1795,6 +1854,7 @@
   }
   function liveBox(it, opts) {
     var box = spotted(el('section', 'live'), 'live'), composing = false, lastWhen = null;   // a time picked by hand stays for the next note
+    var starters = (opts && opts.starters) || [], startWith = '';   // the Mayor's message (|Q1076 (a)): a button that starts a note
     var onTimes = function () { if (!document.contains(box)) document.removeEventListener('mcew-times', onTimes); else if (!composing) draw(); };
     document.addEventListener('mcew-times', onTimes);
     box.setAttribute('aria-label', 'Reporting live');
@@ -1835,9 +1895,18 @@
         box.appendChild(row);
       });
       if (!may) return;
-      if (!composing) { box.appendChild(spotted(button('Add a note', 'small', function () { composing = true; draw(true); }), 'live-add')); return; }
+      if (!composing) {
+        var adds = el('div', 'row');
+        adds.appendChild(spotted(button('Add a note', 'small', function () { composing = true; draw(true); }), 'live-add'));
+        starters.forEach(function (label) {
+          adds.appendChild(spotted(button(label, 'small', function () { composing = true; startWith = label + ': '; draw(true); }), 'note-starter'));
+        });
+        box.appendChild(adds);
+        return;
+      }
       var form = el('div', 'composer');
       var ta = el('textarea'); ta.maxLength = 2000; ta.rows = 3; ta.placeholder = 'What\'s happening at the meeting'; ta.setAttribute('aria-label', 'A note from the meeting');
+      if (startWith) { ta.value = startWith; startWith = ''; }
       var when = spotted(whenBox(lastWhen), 'live-time'), err = el('p', 'err'), row = el('div', 'row');
       var post = spotted(button('Post', 'small primary', function () {
         err.textContent = '';
@@ -1849,11 +1918,12 @@
       }), 'live-post');
       row.appendChild(post);
       row.appendChild(spotted(button('Cancel', 'small', function () { composing = false; lastWhen = null; draw(); }), 'live-cancel'));
+      if (starters.length) form.appendChild(speakerRow(ta, starters.map(function (l) { return { label: l }; }), 'note-starter'));
       var who = speakerRow(ta);
       if (who) form.appendChild(who);
       form.appendChild(ta); form.appendChild(when); form.appendChild(row); form.appendChild(err);
       box.appendChild(form);
-      if (focus && box.isConnected) ta.focus();
+      if (focus && box.isConnected) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
     }
     draw();
     return { el: box, compose: function () { composing = true; draw(true); box.scrollIntoView({ block: 'nearest' }); } };
@@ -1895,7 +1965,7 @@
     $('rs-for').value = r && r.for !== '' ? r.for : '';
     $('rs-against').value = r && r.against !== '' ? r.against : '';
     $('rs-abstaining').value = r && r.abstaining !== '' ? r.abstaining : '';
-    $('rs-item').textContent = (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '') + (it.subject ? ': ' + it.subject.slice(0, 120) + (it.subject.length > 120 ? '…' : '') : '');
+    $('rs-item').textContent = it.own ? it.title : (it.item ? 'Item ' + it.item : 'Item') + (it.caseId ? ' · ' + it.caseId : '') + (it.subject ? ': ' + it.subject.slice(0, 120) + (it.subject.length > 120 ? '…' : '') : '');
     $('rs-head').textContent = r ? 'Change the result' : 'Record the result';
     $('rs-clear').hidden = !r;
     $('rs-err').textContent = '';

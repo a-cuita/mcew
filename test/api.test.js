@@ -392,13 +392,29 @@ acct()[3] = 'Member';
 // The meeting's own (|S9-P30, Dec 17): the Meeting setup tab, filled in by hand; session times; notes and a result on the opening
 // and on the whole meeting; items that came up at the meeting.
 const sTab = () => book.sheets['Meeting setup'].data, tTab = () => book.sheets['Meeting times'].data, CC1 = { body: 'City Council', date: '2026-12-01' };
-check('the Meeting setup tab: its headings, and roles only to start, no names', sTab()[0].join() === 'Body,Kind,Label,Note,Order,Time' && sTab().length === 12 &&
+check('the Meeting setup tab: its headings, and roles only to start, no names', sTab()[0].join() === 'Body,Kind,Label,Note,Order,Time,Kept as' && sTab().length === 12 &&
   sTab().slice(1).map(r => r[2]).join('|') === 'Public|Answer|Mayor|City Attorney|City Clerk|Work session|Regular session|Prayer|Pledge of Allegiance|Approval of the minutes|Mayor\'s message', sTab().map(r => r[2]));
 let mo = api('meeting', Object.assign({ token: ana }, CC1)).data.own;
 check('a member reads the meeting\'s own: the Council\'s speakers (All\'s first), its two sessions, its four-part opening, no times yet',
   mo.setup.speakers.map(x => x.label).join('|') === 'Public|Answer|Mayor|City Attorney|City Clerk' && mo.setup.sessions.map(x => x.name).join('|') === 'Work session|Regular session' &&
   mo.setup.sessions[1].time === '10:00 AM' && mo.opening.map(o => o.title).join('|') === 'Prayer|Pledge of Allegiance|Approval of the minutes|Mayor\'s message' &&
   Object.keys(mo.times).length === 0 && mo.meeting.key === '2026-12-01|City Council|meeting', mo);
+// How each part of the opening is kept (Dec 22, |Q1073 to |Q1077): the prayer a Line, the pledge Left out, the minutes a Card,
+// the Mayor's message a Note; the prayer's buttons are the body's own speakers, not All's.
+check('the opening, each part as it\'s kept: Prayer a line, the pledge left out, the minutes a card, the Mayor\'s message a note',
+  sTab().slice(8).map(r => r[2] + ':' + r[6]).join('|') === 'Prayer:Line|Pledge of Allegiance:Left out|Approval of the minutes:Card|Mayor\'s message:Note' &&
+  mo.opening.map(o => o.title + ':' + o.kept).join('|') === 'Prayer:line|Pledge of Allegiance:left out|Approval of the minutes:card|Mayor\'s message:note', mo.opening.map(o => o.kept));
+check('the body\'s own speakers are its members; All\'s aren\'t', mo.setup.speakers.map(x => x.label + ':' + x.member).join('|') === 'Public:false|Answer:false|Mayor:true|City Attorney:true|City Clerk:true', mo.setup.speakers);
+// A Meeting setup tab from before Kept as: the column comes, each opening part filled in by its name; one you change stays.
+sTab()[0][6] = ''; sTab().slice(1).forEach(r => { r[6] = ''; });
+mo = api('meeting', Object.assign({ token: ana }, CC1)).data.own;
+check('a tab from before: Kept as added once, each part filled in by its name', sTab()[0][6] === 'Kept as' &&
+  sTab().slice(8).map(r => r[6]).join('|') === 'Line|Left out|Card|Note' && sTab().slice(1, 8).every(r => r[6] === '') && mo.opening[0].kept === 'line', sTab().map(r => r[6]));
+sTab()[10][6] = 'Note';   // the minutes changed by hand to a note
+mo = api('meeting', Object.assign({ token: ana }, CC1)).data.own;
+check('a part changed by hand stays as you set it', mo.opening[2].kept === 'note' && sTab()[10][6] === 'Note', mo.opening[2]);
+sTab()[10][6] = 'Card';
+mo = api('meeting', Object.assign({ token: ana }, CC1)).data.own;
 check('signed out: none of it', api('meeting', CC1).data.own === null, null);
 const pcOwn = api('meeting', { token: ana, body: 'Planning Commission', date: '2026-12-10' }).data.own;
 check('a body with no sessions set up has one, "Meeting", and only All\'s speakers', pcOwn.setup.sessions.map(x => x.name).join() === 'Meeting' && pcOwn.setup.speakers.length === 2 && pcOwn.opening.length === 0, pcOwn.setup);
@@ -416,6 +432,9 @@ tm = api('meetingTime', Object.assign({ token: ana, session: 'Work session', whi
 check('cleared: adjourned is empty again, called to order kept', !tm.data.times['Work session'].end && tm.data.times['Work session'].start === at9, tm.data);
 let ln = api('addLive', { token: ana, item: '2026-12-01|City Council|opening|Approval of the minutes', text: 'Minutes approved without changes.' });
 check('a note on a part of the opening', ln.ok && ln.data.live.length === 1, ln);
+// The prayer: who gave it, kept as a note on its part; the latest stands.
+let pr = api('addLive', { token: ana, item: '2026-12-01|City Council|opening|Prayer', text: 'D2 - Beard' });
+check('the prayer\'s line: who gave it, kept on its part', pr.ok && pr.data.live.length === 1 && pr.data.live[0].text === 'D2 - Beard', pr);
 const minutes = api('result', { token: ana, item: '2026-12-01|City Council|opening|Approval of the minutes', result: 'Approved', unanimous: true });
 check('…and its result', minutes.ok && minutes.data.outcome === 'Approved', minutes);
 ln = api('addLive', { token: ana, item: '2026-12-01|City Council|meeting', text: 'I had to leave at 11.' });
@@ -437,20 +456,32 @@ check('a member can\'t add an item', /Only an archivist or an admin/.test(api('a
 // Guides (|S9-U31, Dec 16): the Guides tab, written once with the Archivist guide's tour, then edited by hand in the Sheet;
 // and who has seen it, finished or skipped (Coalition Builder's pattern, |M1794). Once per person, no versions (|Q1069 (a), Dec 18).
 const gTab = () => book.sheets.Guides.data, vTab = () => book.sheets['Guide views'].data;
-const ARCH = 'Welcome, archivist|This guide, any time|An agenda item|Your tools|Record a result|Report live|A note\'s day and time|Change or remove a note';
-check('the Guides tab: its headings, no Version, and the Archivist guide\'s nine steps, written once', gTab()[0].join() === 'Guide,Who,Step,Heading,Text,Target,Action' &&
-  gTab().length === 10 && gTab().slice(1).every(r => r[0] === 'Archivist' && r.length === 7), gTab()[1]);
-check('sign-in brings the guides with it: an admin\'s, all nine steps, not seen yet', adm.guides && adm.guides.length === 1 && adm.guides[0].steps.length === 9 &&
+const ARCH = 'Welcome, archivist|This guide, any time|The meeting\'s sessions|The prayer|Meeting notes|The minutes|An agenda item|Your tools|Record a result|Report live|A note\'s day and time|Who\'s speaking|Change or remove a note';
+check('the Guides tab: its headings, no Version, and the Archivist guide\'s fourteen steps, written once', gTab()[0].join() === 'Guide,Who,Step,Heading,Text,Target,Action' &&
+  gTab().length === 15 && gTab().slice(1).every(r => r[0] === 'Archivist' && r.length === 7), gTab()[1]);
+check('sign-in brings the guides with it: an admin\'s, all fourteen steps, not seen yet', adm.guides && adm.guides.length === 1 && adm.guides[0].steps.length === 14 &&
   adm.guides[0].seen === false && !('version' in adm.guides[0]), adm.guides);
 let gm = api('me', { token: ana }).data;
 check('a member: no guides', Array.isArray(gm.guides) && gm.guides.length === 0, gm.guides);
 check('a member can\'t mark a guide seen that isn\'t theirs', /no guide by that name/.test(api('guideSeen', { token: ana, guide: 'Archivist', outcome: 'Finished' }).error), null);
 acct()[3] = 'Archivist';
 gm = api('me', { token: ana }).data;
-check('an archivist: the Archivist guide, its eight steps in order, without the admins\' step, each with its spot and action', gm.guides.length === 1 && gm.guides[0].name === 'Archivist' &&
-  gm.guides[0].steps.map(s => s.heading).join('|') === ARCH && gm.guides[0].steps[3].target === 'item-more' && gm.guides[0].steps[4].action === 'open:item-menu', gm.guides);
+check('an archivist: the Archivist guide, its thirteen steps in order, without the admins\' step, each with its spot and action', gm.guides.length === 1 && gm.guides[0].name === 'Archivist' &&
+  gm.guides[0].steps.map(s => s.heading).join('|') === ARCH && gm.guides[0].steps[7].target === 'item-more' && gm.guides[0].steps[8].action === 'open:item-menu' &&
+  gm.guides[0].steps[3].target === 'opening-line' && gm.guides[0].steps[5].target === 'opening', gm.guides);
 const ga = api('me', { token: adm.token }).data.guides;
-check('an admin: all nine, the last marked for admins', ga[0].steps.length === 9 && ga[0].steps[8].who === 'admin' && ga[0].steps[8].heading === 'Editing this guide', ga);
+check('an admin: all fourteen, the last marked for admins', ga[0].steps.length === 14 && ga[0].steps[13].who === 'admin' && ga[0].steps[13].heading === 'Editing this guide', ga);
+// A Guides tab from before Dec 22 (nine steps): the five new steps come in once; one you delete isn't put back.
+const added = gTab().splice(10, 5);
+g.__props.GUIDE_ADDS_1 = '';
+delete g.__props.GUIDE_ADDS_1;
+api('me', { token: ana });
+check('a Guides tab from before: the five new steps added once, at the end, with their spots', gTab().length === 15 && gTab().slice(10).map(r => r[3]).join('|') === added.map(r => r[3]).join('|') &&
+  api('me', { token: ana }).data.guides[0].steps.map(s => s.heading).join('|') === ARCH && gTab().length === 15, gTab().map(r => r[3]));
+gTab().splice(11, 1);
+api('me', { token: ana });
+check('…and a step you delete isn\'t put back', gTab().length === 14, gTab().length);
+gTab().splice(11, 0, added[1]);
 let gs = api('guideSeen', { token: ana, guide: 'Archivist', outcome: 'Skipped' });
 check('skipped: kept as Skipped, one row, its Version left blank, and the guide says it\'s seen', gs.ok && gs.data.guides[0].seen === true && gs.data.guides[0].outcome === 'Skipped' &&
   vTab().length === 2 && vTab()[1][1] === 'Archivist' && vTab()[1][2] === '' && vTab()[1][3] === 'Skipped', vTab());

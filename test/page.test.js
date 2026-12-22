@@ -178,7 +178,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('#signin', { state: 'hidden' });
     // The Archivist guide's tour starts by itself for an admin too, the first time (|S9-U31): all nine steps. ✕ closes it, kept as skipped.
     await pg.waitForSelector('#tour .tour-card h2');
-    check('an admin\'s first sign-in: the Archivist guide\'s tour starts by itself, 1 of 9, in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 9' &&
+    check('an admin\'s first sign-in: the Archivist guide\'s tour starts by itself, 1 of 14, in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 14' &&
       await pg.evaluate(() => document.getElementById('tour').classList.contains('centred')), await pg.textContent('#tour .tour-count'));
     await pg.click('#tour .tour-x');
     await pg.waitForFunction(() => !document.getElementById('tour'));
@@ -521,13 +521,13 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     // Preview as an archivist (|M1794): the guide's page, for an admin, with its list of spots and actions.
     await pg.goto(SITE + '#/guide/Archivist');
     await pg.waitForSelector('.guide-step');
-    check('an admin, the guide\'s page: Take the tour, Take it as an archivist, when it starts by itself, and the spots and actions for the Guides tab, nine steps',
+    check('an admin, the guide\'s page: Take the tour, Take it as an archivist, when it starts by itself, and the spots and actions for the Guides tab, fourteen steps',
       (await pg.$$eval('.guide .btn', bs => bs.map(b => b.textContent).join('|'))) === 'Take the tour|Take it as an archivist' && /^It starts by itself once for each person/.test(await pg.textContent('.guide p.muted')) &&
-      /item-more: An item's ⋯/.test(await pg.textContent('.guide-ref')) && /open:note-box/.test(await pg.textContent('.guide-ref')) && (await pg.$$('.guide-step')).length === 9, null);
+      /item-more: An item's ⋯/.test(await pg.textContent('.guide-ref')) && /open:note-box/.test(await pg.textContent('.guide-ref')) && /opening-line: A line of the opening/.test(await pg.textContent('.guide-ref')) && (await pg.$$('.guide-step')).length === 14, null);
     const viewsBefore = JSON.stringify(Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets['Guide views'].data);
     await pg.click('.guide .btn >> text=Take it as an archivist');
     await pg.waitForFunction(() => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy'); });
-    check('…Take it as an archivist: the tour as an archivist has it, eight steps', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 8', await pg.textContent('#tour .tour-count'));
+    check('…Take it as an archivist: the tour as an archivist has it, thirteen steps', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 13', await pg.textContent('#tour .tour-count'));
     await pg.click('#tour .tour-x');
     await pg.waitForFunction(() => !document.getElementById('tour'));
     await pg.waitForFunction(() => true);
@@ -638,7 +638,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
     // The Archivist guide's tour (|S9-U31, Coalition Builder's pattern from MoCiSN, |M1794): it starts by itself the first time she has the role.
-    const tourStep = async n => { await pg.waitForFunction(n => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy') && !t.classList.contains('waiting') && t.querySelector('.tour-count').textContent.endsWith(' ' + n + ' / 8'); }, n); await pg.waitForTimeout(150); };
+    const tourStep = async n => { await pg.waitForFunction(n => { const t = document.getElementById('tour'); return t && !t.classList.contains('busy') && !t.classList.contains('waiting') && t.querySelector('.tour-count').textContent.endsWith(' ' + n + ' / 13'); }, n); await pg.waitForTimeout(150); };
     const onSpot = name => pg.evaluate(name => {
       const t = document.getElementById('tour'), h = t.querySelector('.tour-hole').getBoundingClientRect(), c = t.querySelector('.tour-card').getBoundingClientRect();
       const s = [...document.querySelectorAll('[data-guide="' + name + '"]')].find(e => { const r = e.getBoundingClientRect(); return r.width || r.height; });
@@ -650,31 +650,47 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     }, name);
     const tourNext = async n => { await pg.click('#tour .tour-row .primary'); await tourStep(n); };
     await tourStep(1);
-    check('an archivist\'s first sign-in: the Archivist guide\'s tour starts by itself, eight steps, the first in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 8' &&
+    check('an archivist\'s first sign-in: the Archivist guide\'s tour starts by itself, thirteen steps, the first in the middle', (await pg.textContent('#tour .tour-count')) === 'Archivist guide · 1 / 13' &&
       (await pg.textContent('#tour h2')) === 'Welcome, archivist' && await pg.evaluate(() => document.getElementById('tour').classList.contains('centred')) && (await pg.textContent('#tour .tour-row')) === 'SkipNext', null);
     await tourNext(2);
     let at = await onSpot('guide-pill');
     check('Next: "This guide, any time", the spotlight on her Archivist guide pill', at.head === 'This guide, any time' && at.on && at.cardIn, at);
+    // The meeting's heading and its opening (Dec 22): the sessions, the prayer's line, Meeting notes, and the minutes' card.
     await tourNext(3);
-    at = await onSpot('item');
-    check('…"An agenda item": it opens the latest meeting with an agenda, the spotlight on its first item', at.head === 'An agenda item' && at.on && at.cardIn && /^#\/m\//.test(at.hash), at);
+    at = await onSpot('session-times');
+    check('…"The meeting\'s sessions": it opens the latest meeting with an agenda, the spotlight on its sessions in the heading', at.head === 'The meeting\'s sessions' && at.on && at.cardIn && /^#\/m\//.test(at.hash), at);
     await tourNext(4);
+    at = await onSpot('opening-line');
+    check('…"The prayer": on the prayer\'s line in the heading', at.head === 'The prayer' && at.on && at.cardIn, at);
+    await tourNext(5);
+    at = await onSpot('meeting-notes');
+    check('…"Meeting notes": on the Meeting notes line', at.head === 'Meeting notes' && at.on && at.cardIn, at);
+    await tourNext(6);
+    at = await onSpot('opening');
+    check('…"The minutes": on the minutes\' card, before item 1', at.head === 'The minutes' && at.on && at.cardIn, at);
+    await tourNext(7);
+    at = await onSpot('item');
+    check('…"An agenda item": the spotlight on its first item', at.head === 'An agenda item' && at.on && at.cardIn, at);
+    await tourNext(8);
     at = await onSpot('item-more');
     check('…"Your tools": on the item\'s ⋯', at.head === 'Your tools' && at.on && at.cardIn, at);
-    await tourNext(5);
+    await tourNext(9);
     at = await onSpot('menu-result');
     check('…"Record a result": ⋯ opened, the spotlight on Record result, the card on screen', at.head === 'Record a result' && at.on && at.cardIn && (await pg.$$('#tour li')).length === 2, at);
-    await tourNext(6);
+    await tourNext(10);
     at = await onSpot('menu-live');
     check('…"Report live": on Report live, the menu still open', at.head === 'Report live' && at.on && at.cardIn, at);
-    await tourNext(7);
+    await tourNext(11);
     at = await onSpot('live-time');
     check('…"A note\'s day and time": the note box opened, the spotlight on its day and time', at.head === 'A note\'s day and time' && at.on && at.cardIn, at);
     await shot(pg, '23-tour');
-    await tourNext(8);
+    await tourNext(12);
+    at = await onSpot('speakers');
+    check('…"Who\'s speaking": on the speaker buttons over the box', at.head === 'Who\'s speaking' && at.on && at.cardIn, at);
+    await tourNext(13);
     check('…the last step says Done, and Back goes back', (await pg.textContent('#tour h2')) === 'Change or remove a note' && (await pg.textContent('#tour .tour-row')) === 'BackDone', null);
-    await pg.click('#tour .tour-row .btn:not(.primary)'); await tourStep(7);
-    await tourNext(8);
+    await pg.click('#tour .tour-row .btn:not(.primary)'); await tourStep(12);
+    await tourNext(13);
     await pg.click('#tour .tour-row .primary');
     await pg.waitForFunction(() => !document.getElementById('tour'));
     await pg.waitForFunction(() => true);
@@ -691,8 +707,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#pills .guide-chip');
     await pg.waitForSelector('.guide-step');
     const gSteps = await pg.$$eval('.guide-step', cs => cs.map(c => [c.querySelector('h2').textContent, c.querySelectorAll('li').length]));
-    check('…its page: Take the tour, its eight steps to read, without the admins\' step or their list of spots',
-      gSteps.length === 8 && gSteps[0][0] === '1. Welcome, archivist' && gSteps[4][0] === '5. Record a result' && gSteps[4][1] === 2 && !(await pg.$('.guide-ref')) &&
+    check('…its page: Take the tour, its thirteen steps to read, without the admins\' step or their list of spots',
+      gSteps.length === 13 && gSteps[0][0] === '1. Welcome, archivist' && gSteps[8][0] === '9. Record a result' && gSteps[8][1] === 2 && !(await pg.$('.guide-ref')) &&
       (await pg.$$eval('.guide .btn', bs => bs.map(b => b.textContent).join('|'))) === 'Take the tour' && (await pg.evaluate(() => location.hash)) === '#/guide/Archivist', gSteps);
     await pg.click('.guide .btn >> text=Take the tour');
     await tourStep(1);
@@ -717,9 +733,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '26-tour-waiting');
     await tourStep(3);
     slow = 0;
-    check('while the meeting loads, the dimmed page says "Opening the meeting…" under the step\'s heading', waitSaid.say === 'Opening the meeting…' && waitSaid.head === 'An agenda item' && waitSaid.centred, waitSaid);
-    longAt.push(await onSpot('item'));
-    for (const [n, name] of [[4, 'item-more'], [5, 'menu-result'], [6, 'menu-live'], [7, 'live-time']]) { await tourNext(n); longAt.push(await onSpot(name)); }
+    check('while the meeting loads, the dimmed page says "Opening the meeting…" under the step\'s heading', waitSaid.say === 'Opening the meeting…' && waitSaid.head === 'The meeting\'s sessions' && waitSaid.centred, waitSaid);
+    longAt.push(await onSpot('session-times'));
+    for (const [n, name] of [[4, 'opening-line'], [5, 'meeting-notes'], [6, 'opening'], [7, 'item'], [8, 'item-more'], [9, 'menu-result'], [10, 'menu-live'], [11, 'live-time'], [12, 'speakers']]) { await tourNext(n); longAt.push(await onSpot(name)); }
     await shot(pg, '27-tour-long');
     check('with longer words, every step\'s card is on screen and covers nothing it points at', longAt.every(x => x.on && x.cardIn), longAt.filter(x => !(x.on && x.cardIn)).map(x => [x.head, x.on, x.cardIn, x.rects]));
     await pg.keyboard.press('Escape');
@@ -856,10 +872,43 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const own0 = await pg.evaluate(H => { const h = document.querySelector(H), first = document.querySelector('article.item');
       return { inHead: !!h.querySelector('.sessions') && !!h.querySelector('.meeting-notes'), sessions: [...h.querySelectorAll('.session')].map(x => x.textContent),
         toggle: h.querySelector('.meeting-toggle').textContent, closed: h.querySelector('.meeting-panel').hidden,
-        noCard: !document.querySelector('.own-card') && !document.querySelector('article.item.own'), firstIsItem: /^Item /.test(first.querySelector('.num').textContent) }; }, H);
-    check('an archivist: in the meeting\'s heading, its two sessions to call to order and a closed Meeting notes line; no card above the agenda, no opening cards',
-      own0.inHead && own0.sessions.join('|') === 'Work sessionCalled to order|Regular sessionusually 10:00 AMCalled to order' && own0.toggle === 'Meeting notes ▸' && own0.closed &&
-      own0.noCard && own0.firstIsItem, own0);
+        noCard: !document.querySelector('.own-card'), first: first.querySelector('.num').textContent, firstOwn: first.classList.contains('own'),
+        second: document.querySelectorAll('article.item')[1].querySelector('.num').textContent,
+        prayer: h.querySelector('.opening-line') && h.querySelector('.opening-line strong').textContent,
+        members: [...h.querySelectorAll('.opening-line .speaker')].map(x => x.textContent).join('|'), guest: !!h.querySelector('.opening-line input'),
+        pledge: /Pledge/.test(document.getElementById('view').textContent), mayorCard: [...document.querySelectorAll('article.item .num')].some(x => /Mayor/.test(x.textContent)) }; }, H);
+    check('an archivist: in the meeting\'s heading, its two sessions to call to order and a closed Meeting notes line; no card above the agenda',
+      own0.inHead && own0.sessions.join('|') === 'Work sessionCalled to order|Regular sessionusually 10:00 AMCalled to order' && own0.toggle === 'Meeting notes ▸' && own0.closed && own0.noCard, own0);
+    // The opening (Dec 22, your |Q1073 to |Q1077), as the Meeting setup tab keeps each part.
+    check('the prayer: a line in the heading, "Prayer:", with the Council\'s own speakers to tap (not Public or Answer) and a box for a guest\'s name',
+      own0.prayer === 'Prayer:' && own0.members === 'Mayor|City Attorney|City Clerk' && own0.guest, own0);
+    check('the minutes: a card of their own, first, before item 1; the pledge left out; the Mayor\'s message not a card',
+      own0.first === 'Approval of the minutes' && own0.firstOwn && /^Item /.test(own0.second) && !own0.pledge && !own0.mayorCard, own0);
+    slow = 1200;
+    await pg.click(H + ' .opening-line .speaker >> text=Mayor');
+    await pg.waitForSelector('.working-veil:not([hidden])');
+    const veilSaid = await pg.evaluate(() => { const v = document.querySelector('.working-veil'), cs = getComputedStyle(v), r = v.getBoundingClientRect();
+      return { text: v.textContent, bg: cs.backgroundColor, blur: cs.backdropFilter || cs.webkitBackdropFilter, full: r.width >= innerWidth && r.height >= innerHeight }; });
+    await pg.waitForSelector('.working-veil', { state: 'hidden' });
+    slow = 0;
+    check('a press that waits (|S0-U40): the whole screen dims and blurs at once, "Saving…" in the middle, until it\'s saved',
+      veilSaid.text === 'Saving…' && veilSaid.bg === 'rgba(15, 23, 42, 0.38)' && /blur\(3px\)/.test(veilSaid.blur) && veilSaid.full, veilSaid);
+    await pg.waitForSelector(H + ' .opening-who');
+    check('a tap on Mayor: the line says "Prayer: Mayor", with Change', (await pg.textContent(H + ' .opening-line')) === 'Prayer:MayorChange', await pg.textContent(H + ' .opening-line'));
+    await pg.click(H + ' .opening-line .btn >> text=Change');
+    await pg.fill(H + ' .opening-line input', 'Rev. Pat Example');
+    await pg.click(H + ' .opening-line .btn >> text=Save');
+    await pg.waitForFunction(H => /Rev\. Pat Example/.test(document.querySelector(H + ' .opening-who') ? document.querySelector(H + ' .opening-who').textContent : ''), H);
+    check('Change, a guest typed and saved: "Prayer: Rev. Pat Example"', (await pg.textContent(H + ' .opening-line')) === 'Prayer:Rev. Pat ExampleChange', await pg.textContent(H + ' .opening-line'));
+    const mins = 'article.item.own';
+    await pg.click(mins + ' .item-top .more');
+    check('the minutes\' ⋯: Record result and Report live, like an item', (await pg.$$eval(mins + ' .menu .btn', bs => bs.map(b => b.textContent).join('|'))) === 'Record result|Report live', null);
+    await pg.click(mins + ' .menu .btn >> text=Record result');
+    await pg.waitForSelector('#resultsheet:not([hidden])');
+    check('…its sheet names the minutes', /Approval of the minutes/.test(await pg.textContent('#rs-item')), await pg.textContent('#rs-item'));
+    await pg.click('#rs-results .btn >> text=Approved'); await pg.click('#rs-votes .btn >> text=Unanimous'); await pg.click('#rs-save');
+    await pg.waitForSelector('#resultsheet', { state: 'hidden' });
+    check('…a result on the minutes, shown on their card', (await pg.textContent(mins + ' .outcome')) === 'Approved · unanimous', await pg.textContent(mins + ' .item-top'));
     await pg.click(H + ' .session:has-text("Work session") .btn >> text=Called to order');
     await pg.waitForFunction(H => /Called to order \S/.test(document.querySelector(H + ' .session').textContent), H);
     check('Called to order: a tap keeps its time', /^Work sessionCalled to order .+Adjourned$/.test(await pg.textContent(H + ' .session')), await pg.textContent(H + ' .session'));
@@ -881,8 +930,21 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('posted: the note says its session, the work session, by its time, with nothing typed', / · Work session · Ana A\.$/.test(await pg.textContent(it3 + ' .live-meta')), await pg.textContent(it3 + ' .live-meta'));
     await pg.click(it3 + ' .composer .btn >> text=Cancel');
     await pg.click(H + ' .meeting-toggle');
-    check('Meeting notes opens: its Reporting live with Add a note, and Add an item not on the agenda', (await pg.textContent(H + ' .meeting-toggle')) === 'Meeting notes ▾' &&
-      await pg.isVisible(H + ' .meeting-panel .live .btn >> text=Add a note') && await pg.isVisible(H + ' [data-guide="add-item"]'), null);
+    check('Meeting notes opens: its Reporting live with Add a note and Mayor\'s message, and Add an item not on the agenda', (await pg.textContent(H + ' .meeting-toggle')) === 'Meeting notes ▾' &&
+      await pg.isVisible(H + ' .meeting-panel .live .btn >> text=Add a note') && await pg.isVisible(H + ' .meeting-panel [data-guide="note-starter"]') &&
+      (await pg.textContent(H + ' .meeting-panel [data-guide="note-starter"]')) === 'Mayor\'s message' && await pg.isVisible(H + ' [data-guide="add-item"]'), null);
+    await pg.click(H + ' .meeting-panel [data-guide="note-starter"]');
+    await pg.waitForSelector(H + ' .meeting-panel .composer textarea');
+    check('Mayor\'s message: a note started with its name, ready to type', (await pg.inputValue(H + ' .meeting-panel .composer textarea')) === 'Mayor\'s message: ' &&
+      (await pg.evaluate(() => document.activeElement.tagName)) === 'TEXTAREA', await pg.inputValue(H + ' .meeting-panel .composer textarea'));
+    await pg.keyboard.type('Thanks to the crews after the storm.');
+    await pg.click(H + ' .meeting-panel .composer .btn >> text=Post');
+    await pg.waitForSelector(H + ' .meeting-panel .live-note');
+    check('…posted to Meeting notes', (await pg.textContent(H + ' .meeting-panel .live-text')) === 'Mayor\'s message: Thanks to the crews after the storm.', await pg.textContent(H + ' .meeting-panel .live-text'));
+    pg.once('dialog', d => d.accept());
+    await pg.click(H + ' .meeting-panel .live-note .btn >> text=Remove');
+    await pg.waitForFunction(H => !document.querySelector(H + ' .meeting-panel .live-note'), H);
+    await pg.click(H + ' .meeting-panel .composer .btn >> text=Cancel');
     await pg.click(H + ' .meeting-panel .live .btn >> text=Add a note');
     await pg.waitForSelector(H + ' .meeting-panel .speakers');
     await pg.click(H + ' .meeting-panel .speakers .btn >> text=Mayor'); await pg.keyboard.type('The budget passed last week.');
@@ -911,11 +973,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       !(await pg.$(it7 + ' .live .btn')), null);
     check('…and in the meeting\'s heading, its times and Meeting notes (1), with nothing to tap or add', /Called to order Dec 3, 11:00 AM/.test(await pg.textContent('#view > .card .sessions')) &&
       !(await pg.$('#view > .card .session .btn')) && (await pg.textContent('#view > .card .meeting-toggle')) === 'Meeting notes (1) ▸' && !(await pg.$('#view > .card [data-guide="add-item"]')), null);
+    check('…the prayer\'s line as saved, with nothing to tap; the minutes\' card with their result; no Mayor\'s message button',
+      (await pg.textContent('#view > .card .opening-line')) === 'Prayer:Rev. Pat Example' && !(await pg.$('#view > .card .opening-line .btn')) &&
+      (await pg.textContent('article.item.own .outcome')) === 'Approved · unanimous' && !(await pg.$('[data-guide="note-starter"]')), null);
     await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await pg.goto(SITE + '#/m/2026-12-01/city-council');
     await pg.waitForSelector(it7 + ' .talk');
-    check('signed out: no Reporting live at all, and nothing of the meeting\'s own in its heading', !(await pg.$(it7 + ' .live')) && !/Reporting live/.test(await pg.textContent(it7)) && !(await pg.$('.sessions')) && !(await pg.$('.meeting-notes')), null);
+    check('signed out: no Reporting live at all, and nothing of the meeting\'s own in its heading', !(await pg.$(it7 + ' .live')) && !/Reporting live/.test(await pg.textContent(it7)) && !(await pg.$('.sessions')) && !(await pg.$('.meeting-notes')) &&
+      !(await pg.$('.opening-line')) && !(await pg.$('article.item.own')), null);
     await ctx.close();
 
     // 319 grants in our watersheds (|S9-P26): a page of its own, open to anyone; names in full.

@@ -52,25 +52,55 @@ var TAB = {
     'Presented By', 'Representing', 'Subject / Request Summary', 'Outcome', 'Vote', 'Source', 'Key', 'Added by', 'Added'] },
   // Each body's setup for a live meeting (|S9-P30, your |Q1062 (a)): filled in by hand. Kind is Speaker (a button that puts
   // "Label: " in a note; Body "All" for every body), Session (a part of the meeting, with its usual Time), or Opening
-  // (what comes before the agenda: the prayer, the minutes…). Order sorts them; Note is for you.
-  setup: { name: 'Meeting setup', head: ['Body', 'Kind', 'Label', 'Note', 'Order', 'Time'] },
+  // (what comes before the agenda: the prayer, the minutes…). Order sorts them; Note is for you. Kept as (an Opening's,
+  // your |Q1077 (a)): Line, a line in the meeting's heading saying who (the prayer, |Q1073 (a)); Card, a card of its own
+  // before item 1, with an item's tools (the minutes, |Q1075 (a)); Note, a button in Meeting notes that starts a note (the
+  // Mayor's message, |Q1076 (a)); Left out (the pledge, |Q1074 (a)). Blank: by its name, or a Card.
+  setup: { name: 'Meeting setup', head: ['Body', 'Kind', 'Label', 'Note', 'Order', 'Time', 'Kept as'] },
   // When each session was called to order and adjourned (|S9-P30, |Q1064 (a)): an archivist's taps. Meeting is date|body.
   times: { name: 'Meeting times', head: ['Meeting', 'Session', 'Called to order', 'Adjourned', 'By', 'At'] }
 };
 // The Meeting setup tab's first rows, roles only: the councilors' names are yours to add, one row each.
 TAB.setup.seed = [
-  ['All', 'Speaker', 'Public', 'Someone from the public', 1, ''],
-  ['All', 'Speaker', 'Answer', 'The answer to a question', 2, ''],
-  ['City Council', 'Speaker', 'Mayor', '', 10, ''],
-  ['City Council', 'Speaker', 'City Attorney', '', 11, ''],
-  ['City Council', 'Speaker', 'City Clerk', '', 12, ''],
-  ['City Council', 'Session', 'Work session', '', 1, ''],
-  ['City Council', 'Session', 'Regular session', '', 2, '10:00 AM'],
-  ['City Council', 'Opening', 'Prayer', '', 1, ''],
-  ['City Council', 'Opening', 'Pledge of Allegiance', '', 2, ''],
-  ['City Council', 'Opening', 'Approval of the minutes', '', 3, ''],
-  ['City Council', 'Opening', 'Mayor\'s message', '', 4, '']
+  ['All', 'Speaker', 'Public', 'Someone from the public', 1, '', ''],
+  ['All', 'Speaker', 'Answer', 'The answer to a question', 2, '', ''],
+  ['City Council', 'Speaker', 'Mayor', '', 10, '', ''],
+  ['City Council', 'Speaker', 'City Attorney', '', 11, '', ''],
+  ['City Council', 'Speaker', 'City Clerk', '', 12, '', ''],
+  ['City Council', 'Session', 'Work session', '', 1, '', ''],
+  ['City Council', 'Session', 'Regular session', '', 2, '10:00 AM', ''],
+  ['City Council', 'Opening', 'Prayer', '', 1, '', 'Line'],
+  ['City Council', 'Opening', 'Pledge of Allegiance', '', 2, '', 'Left out'],
+  ['City Council', 'Opening', 'Approval of the minutes', '', 3, '', 'Card'],
+  ['City Council', 'Opening', 'Mayor\'s message', '', 4, '', 'Note']
 ];
+// How an opening part is kept (|Q1077 (a)): what's typed in Kept as, or, blank, by its name.
+var KEPT = ['line', 'card', 'note', 'left out'];
+function keptOf_(kept, label) {
+  var k = String(kept || '').trim().toLowerCase();
+  if (KEPT.indexOf(k) !== -1) return k;
+  var l = String(label || '');
+  return /prayer|invocation/i.test(l) ? 'line' : /pledge/i.test(l) ? 'left out' : /mayor/i.test(l) ? 'note' : 'card';
+}
+// A Meeting setup tab from before Kept as (Dec 22): the column is added once, each opening part filled in by its name,
+// so you see how each is kept and can change it.
+function keptColumn_() {
+  var sh = tab_(community_(), TAB.setup), col = TAB.setup.head.indexOf('Kept as') + 1;
+  if (String(sh.getRange(1, col).getValue()).trim() === 'Kept as') return;
+  withLock_(function () {
+    if (String(sh.getRange(1, col).getValue()).trim() === 'Kept as') return;
+    sh.getRange(1, col).setValue('Kept as');
+    var last = sh.getLastRow();
+    if (last < 2) return;
+    var v = sh.getRange(2, 1, last - 1, col).getValues();
+    v.forEach(function (r, i) {
+      if (String(r[1]).trim().toLowerCase() === 'opening' && String(r[2]).trim() && !String(r[col - 1]).trim()) {
+        var k = keptOf_('', r[2]);
+        sh.getRange(i + 2, col).setValue(k === 'left out' ? 'Left out' : k.charAt(0).toUpperCase() + k.slice(1));
+      }
+    });
+  });
+}
 // The Guides tab's first rows, written once, when the tab is made. After that, the Sheet's rows are the guide.
 var GUIDE_SEED = [
   ['Archivist', 'Archivist', 1, 'Welcome, archivist', 'You record a meeting as it happens: what was said on each agenda item, and what the meeting decided. Members read it on the item; signed out, nothing of it shows. You have no hourly limit on comments or notes.\nThis tour shows you where everything is.', '', 'open:calendar'],
@@ -83,7 +113,27 @@ var GUIDE_SEED = [
   ['Archivist', 'Archivist', 8, 'Change or remove a note', 'Under a note, press Change to fix its words or its time, or Remove, then OK. A removed note stays in the community Sheet, marked Removed.', 'live-change', 'open:meeting'],
   ['Archivist', 'Admin', 9, 'Editing this guide', 'This guide is the Guides tab in the community Sheet, one row for each step, in Step order. Who: Archivist, Member or Admin. Target: a spot to point at, from the list on the guide\'s page. Action: what to open first. A guide starts by itself once for each person who may read it; after that, from its pill. A new name in Guide makes a new guide.', '', 'open:calendar']
 ];
-TAB.guides.seed = GUIDE_SEED;
+// The Archivist guide's steps for the meeting's heading and its opening (Dec 22, |S9-P30): in the seed for a new Guides tab, and
+// added once to a tab from before, by guideAdds_. A step you delete isn't put back.
+var GUIDE_ADDS = [
+  ['Archivist', 'Archivist', 2.5, 'The meeting\'s sessions', 'In the meeting\'s heading, each session has Called to order and Adjourned. Tap one when it happens, or tap its time to change it. Each note is marked with the session it falls in.', 'session-times', 'open:meeting'],
+  ['Archivist', 'Archivist', 2.6, 'The prayer', 'Who gave the prayer goes on its line in the heading: tap a member\'s name, or type a guest\'s name and press Save. Change fixes it.', 'opening-line', 'open:meeting'],
+  ['Archivist', 'Archivist', 2.7, 'Meeting notes', 'Notes about the whole meeting, not one item: Mayor\'s message starts one with its name. Add an item not on the agenda is for something brought up on the day.', 'meeting-notes', 'open:meeting'],
+  ['Archivist', 'Archivist', 2.8, 'The minutes', 'Approval of the minutes has a card of its own, before item 1, with an item\'s ⋯: Record result and Report live.', 'opening', 'open:meeting'],
+  ['Archivist', 'Archivist', 7.5, 'Who\'s speaking', 'The buttons over the box put a speaker\'s name in your note with one tap. An admin sets them for each body in the Meeting setup tab.', 'speakers', 'open:note-box']
+];
+TAB.guides.seed = GUIDE_SEED.concat(GUIDE_ADDS);
+// Once (Dec 22): GUIDE_ADDS into a Guides tab made before them, each unless a step with its heading is there already.
+function guideAdds_() {
+  var props = PropertiesService.getScriptProperties(), flag = 'GUIDE_ADDS_1';
+  if (props.getProperty(flag)) return;
+  withLock_(function () {
+    if (props.getProperty(flag)) return;
+    var have = rows_(TAB.guides).map(function (r) { return String(r.Guide).trim() + '|' + String(r.Heading || '').trim(); });
+    GUIDE_ADDS.forEach(function (g) { if (have.indexOf(g[0] + '|' + g[3]) === -1) append_(TAB.guides, { Guide: g[0], Who: g[1], Step: g[2], Heading: g[3], Text: g[4], Target: g[5], Action: g[6] }); });
+    props.setProperty(flag, new Date().toISOString());
+  });
+}
 // What a meeting can do with an item, as an archivist picks it.
 // "Public hearing only" is its own result (your |C1351, Dec 12): No action and No vote stay for the edge cases.
 var RESULTS = ['Approved', 'Denied', 'Held over', 'Withdrawn', 'Public hearing only', 'No action'];
@@ -387,14 +437,16 @@ function ownItem_(key) {
 // and its opening, each in Order.
 function setupFor_(body) {
   var out = { speakers: [], sessions: [], opening: [] };
+  keptColumn_();
   rows_(TAB.setup).map(function (r) { return { body: String(r.Body || '').trim(), kind: String(r.Kind || '').trim().toLowerCase(), label: clean_(r.Label, 80),
-    note: clean_(r.Note, 200), order: Number(r.Order) || 0, time: clean_(r.Time, 20), row: r._row }; })
+    note: clean_(r.Note, 200), order: Number(r.Order) || 0, time: clean_(r.Time, 20), kept: r['Kept as'], row: r._row }; })
     .filter(function (r) { return r.label && (r.body === body || (r.body.toLowerCase() === 'all' && r.kind === 'speaker')); })
     .sort(function (x, y) { return x.order - y.order || x.row - y.row; })
     .forEach(function (r) {
-      if (r.kind === 'speaker') out.speakers.push({ label: r.label, note: r.note });
+      // A member is the body's own speaker (the prayer's buttons, |Q1073 (a)); All's (Public, Answer) aren't.
+      if (r.kind === 'speaker') out.speakers.push({ label: r.label, note: r.note, member: r.body === body });
       else if (r.kind === 'session') out.sessions.push({ name: r.label, time: r.time });
-      else if (r.kind === 'opening') out.opening.push({ label: r.label });
+      else if (r.kind === 'opening') out.opening.push({ label: r.label, kept: keptOf_(r.kept, r.label) });
     });
   if (!out.sessions.length) out.sessions.push({ name: 'Meeting', time: '' });
   return out;
@@ -583,6 +635,7 @@ function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a)
 // The tab is made with GUIDE_SEED the first time (tab_).
 function guidesFor_(a) {
   if (!a) return [];
+  guideAdds_();
   var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, order = [];
   rows_(TAB.guides).forEach(function (r) {
     var name = String(r.Guide).trim(), who = String(r.Who || 'Member').trim().toLowerCase(), text = String(r.Text || '').trim();
@@ -673,7 +726,7 @@ function meeting_(req) {
     var setup = setupFor_(body), mk = date + '|' + body;
     var ownOut = function (key, title) { var r = results[key], o = { key: key, title: title, own: true, live: live[key] || [] }; if (r) { o.outcome = r.result; o.vote = r.vote; o.recorded = r; } return o; };
     own = { setup: setup, times: timesFor_(date, body), meeting: ownOut(mk + '|meeting', 'The meeting'),
-      opening: setup.opening.map(function (o) { return ownOut(mk + '|opening|' + o.label, o.label); }) };
+      opening: setup.opening.map(function (o) { return Object.assign(ownOut(mk + '|opening|' + o.label, o.label), { kept: o.kept }); }) };
   }
   return { date: date, body: body, me: meOut_(me), entry: entry ? eventOut_(entry) : null, pending: !items.length, own: own, items: items.map(function (it) {
     var out = Object.assign({}, it, { comments: comments.filter(function (c) { return c.Item === it.key && !isHidden_(c); }).length,

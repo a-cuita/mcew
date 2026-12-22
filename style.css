@@ -280,5 +280,16 @@ a.btn { text-decoration: none; display: inline-block; }
 .item-top .case.added { font-family: inherit; font-style: italic; }
 .add-item { margin-top: 10px; }
 .add-item textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
-.speakers { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-.speakers .speaker { padding: 4px 10px; font-size: 0.85rem; }
+.speakers, .starters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.speakers .speaker, .starters .speaker { padding: 4px 10px; font-size: 0.85rem; }
+
+/* Every press that waits on the server (S0-U40): the whole screen dims and blurs, with what's happening in the middle. */
+.working-veil { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 23, 42, .38); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.working-veil[hidden] { display: none; }
+.working-box { background: var(--card); color: var(--text); border-radius: 12px; padding: 14px 20px; font-weight: 600; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+/* The opening's line in the meeting's heading (the prayer, Dec 22). */
+.opening-line { margin: 8px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.opening-line .opening-who { font-weight: 600; }
+.opening-line .row { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+.opening-line input { flex: 1 1 160px; min-width: 0; }
