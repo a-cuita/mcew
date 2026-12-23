@@ -100,7 +100,8 @@ function taggedOf_(c, links, items) {
   var dockets = docketsOf_(c.Dockets);
   if (dockets.length) items.forEach(function (it) {
     var t = 'item:' + it.key;
-    if (dockets.indexOf(docketKey_(it.caseId)) !== -1 && !(mine[t] && mine[t].removed) && !out[t]) out[t] = { auto: true, public: false };
+    // By its docket number: marked so, even when it was put on by hand too (|C1507), and one Take off takes it off.
+    if (dockets.indexOf(docketKey_(it.caseId)) !== -1 && !(mine[t] && mine[t].removed)) { if (out[t]) out[t].auto = true; else out[t] = { auto: true, public: false }; }
   });
   return out;
 }

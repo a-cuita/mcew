@@ -76,7 +76,9 @@ check('…the Council item with its recorded result, the event with its title', 
 check('the event\'s own page names the case it\'s on (|C1493)', JSON.stringify(api('event', { id: ev }).data.event.cases) === JSON.stringify([{ id: k1, title: 'Newtown waste facility', kind: 'Case', closed: false }]), api('event', { id: ev }).data.event.cases);
 check('Take off an item its docket number brought: it stays off', api('untagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|4' }).ok &&
   !api('case', { id: k1 }).data.case.dated.some(d => d.item === '4'), null);
-check('put back by hand: on again', api('tagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|4' }).ok && api('case', { id: k1 }).data.case.dated.some(d => d.item === '4' && !d.auto), null);
+check('put back by hand: on again, still marked as brought by its docket number', api('tagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|4' }).ok && api('case', { id: k1 }).data.case.dated.some(d => d.item === '4' && d.auto), null);
+// On by hand and by its docket number (your case's items 3 and 4): marked by its docket number, and one Take off takes it off.
+check('an item on by hand and by docket number reads as by its docket number', (it => it && it.auto)(api('cases', { token: sam, target: 'item:2026-12-17|Board of Adjustment|4' }).data.cases.find(c => c.id === k1)), null);
 check('the chooser: which cases a target is on, for a Caseworker only', api('cases', { token: sam, target: 'ev:' + ev }).data.cases[0].on === true &&
   api('cases', { token: sam, target: 'item:2026-12-17|Board of Adjustment|3' }).data.cases[0].on === true && !('on' in api('cases', { token: ana, target: 'ev:' + ev }).data.cases[0]), null);
 
