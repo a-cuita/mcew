@@ -5,8 +5,9 @@
   'use strict';
   var BODIES = { 'City Council': { abbr: 'CC', cls: 'cc', slug: 'city-council' }, 'Planning Commission': { abbr: 'PC', cls: 'pc', slug: 'planning-commission' },
     'Board of Adjustment': { abbr: 'BOA', cls: 'boa', slug: 'board-of-adjustment' } };
-  var EV = { abbr: 'EV', cls: 'ev', name: 'Other events' };   // an admin's other events (|S9-P16)
+  var EV = { abbr: 'EV', cls: 'ev', name: 'Coalition events' };   // an admin's other events (|S9-P16): the coalition's own, since |Q1159
   var CS = { abbr: 'CASE', cls: 'cs' };   // a case we're following (|S10-P4)
+  var GR = { abbr: 'GR', tag: 'GRANT', cls: 'gr', name: 'Grants' };   // a grant we're following, and its dates on the calendar (|S10-P4, round 2)
   var REACTIONS = ['👍', '❤️', '‼️'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var state = { token: store('get', 'mcew-token') || '', me: null, meetings: null, month: null, open: {}, replyTo: {}, focus: '' };
@@ -78,8 +79,8 @@
     var h = Number(m[1]);
     return ((h + 11) % 12 + 1) + ':' + m[2] + (h < 12 ? ' AM' : ' PM');
   }
-  function hrefOf(x) { return x.body === 'Event' ? '#/e/' + x.id : '#/m/' + x.date + '/' + BODIES[x.body].slug; }
-  function look(x) { return x.body === 'Event' ? EV : BODIES[x.body]; }
+  function hrefOf(x) { return x.body === 'Grant' ? '#/c/' + x.id : x.body === 'Event' ? '#/e/' + x.id : '#/m/' + x.date + '/' + BODIES[x.body].slug; }
+  function look(x) { return x.body === 'Grant' ? GR : x.body === 'Event' ? EV : BODIES[x.body]; }
 
   /* ── The backend ── */
   // The preview (|S9-P22) is served by the backend itself, and asks it by google.script.run; the site, by a POST.
@@ -117,6 +118,11 @@
   function canRecord() { return !!(state.me && (state.me.admin || state.me.archivist) && !asMember); }
   // A Caseworker or an admin (|S10-P4, |Q1152): makes cases, puts things on them, posts their updates; not while an admin views as a member.
   function canCase() { return !!(state.me && (state.me.admin || state.me.caseworker) && !asMember); }
+  // A Grant curator or an admin (|Q1158): the same, for grants.
+  function canGrant() { return !!(state.me && (state.me.admin || state.me.curator) && !asMember); }
+  function canManage(kind) { return kind === 'Grant' ? canGrant() : canCase(); }
+  // What Add to a case says, for who can do it: cases, grants, or both.
+  function addLabel() { return canCase() && canGrant() ? 'Add to a case or grant' : canGrant() ? 'Add to a grant' : 'Add to a case'; }
   function setAsMember(on) { asMember = on; store('set', 'mcew-as-member', on ? '1' : '0'); drawWho(); route(); toast(on ? 'Viewing as a member.' : 'Back to the admin view.'); }
   function drawWho() {
     var w = $('who');
@@ -660,9 +666,22 @@
     var intro = el('section', 'card intro');
     intro.appendChild(el('h1', null, 'The City\'s meetings, item by item'));
     intro.appendChild(el('p', 'muted', 'Open a meeting to see its agenda, each item on its own, and talk about the items with your neighbours.'));
-    var legend = el('div', 'legend');
-    Object.keys(BODIES).forEach(function (b) { var s = el('span', 'tag ' + BODIES[b].cls, b); legend.appendChild(s); });
-    legend.appendChild(el('span', 'tag ' + EV.cls, EV.name));
+    // The calendar's switches, where its legend was (|Q1159, |Q1164 (a)): Local government, Coalition events and Grants, each with
+    // its colours, all on at first; a phone remembers what its person turns off.
+    var legend = spotted(el('div', 'legend switches'), 'calendar-switches');
+    LAYERS.forEach(function (l) {
+      var sw = button('', 'small toggle switch', function () {
+        var off = layersOff(), i = off.indexOf(l[0]);
+        if (i === -1) off.push(l[0]); else off.splice(i, 1);
+        store('set', 'mcew-cal-off', JSON.stringify(off));
+        drawSwitches(legend); if (redrawCal) redrawCal();
+      });
+      sw.dataset.layer = l[0];
+      (l[0] === 'gov' ? Object.keys(BODIES).map(function (b) { return BODIES[b]; }) : [l[0] === 'coal' ? EV : GR]).forEach(function (b) { sw.appendChild(el('span', 'tag ' + b.cls, b.abbr)); });
+      sw.appendChild(document.createTextNode(' ' + l[1]));
+      legend.appendChild(sw);
+    });
+    drawSwitches(legend);
     intro.appendChild(legend);
     if (canRecord()) {
       var add = el('div', 'row');
@@ -677,23 +696,37 @@
     // Cases we're following (|S10-U3): between the pills and Coming up, with the same rows.
     var cs = spotted(el('section', 'card cases'), 'cases');
     cs.hidden = true;
+    // Grants we're following (|M1911): below Recently, the same rows.
+    var gs = spotted(el('section', 'card grants'), 'grants');
+    gs.hidden = true;
     // The pills, between the calendar and Coming up (|S9-U31, Dec 16): the watershed explorer (|S9-U21), the Documents library
     // for members, and a guide for each one this person may read (the Guides tab in the community Sheet).
     var foot = spotted(el('div', 'explore'), 'pills');
     foot.id = 'pills';
     drawPills(foot);
-    v.appendChild(cal); v.appendChild(foot); v.appendChild(cs); v.appendChild(list);
+    v.appendChild(cal); v.appendChild(foot); v.appendChild(cs); v.appendChild(list); v.appendChild(gs);
     cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
-    api('cases').then(function (d) { drawCases(cs, d); }, function () { cs.remove(); });
+    var redrawCal = null;
+    var gotCases = api('cases').then(function (d) { drawCases(cs, d); drawGrants(gs, d); return d; }, function () { cs.remove(); gs.remove(); return null; });
     var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
-    got.then(function (ms) {
+    Promise.all([got, gotCases]).then(function (r) {
       if (!state.month) {
         var t = new Date();
         state.month = new Date(t.getFullYear(), t.getMonth(), 1);
       }
-      drawMonth(cal, ms);
-      drawComing(list, ms);
+      // The grants' deadlines and important dates, on the calendar with the meetings (|Q1163 (a)).
+      var all = r[0].concat(((r[1] && r[1].grantDates) || []).map(function (gd) { return { date: gd.date, body: 'Grant', id: gd.id, title: gd.title, what: gd.what }; }))
+        .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      redrawCal = function () { var off = layersOff(), ms = all.filter(function (x) { return off.indexOf(layerOf(x)) === -1; }); drawMonth(cal, ms); drawComing(list, ms); };
+      redrawCal();
     }, function (err) { failed(cal, err); list.remove(); });
+  }
+  var LAYERS = [['gov', 'Local government'], ['coal', 'Coalition events'], ['grants', 'Grants']];
+  function layersOff() { try { var v = JSON.parse(store('get', 'mcew-cal-off') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function layerOf(x) { return x.body === 'Grant' ? 'grants' : x.body === 'Event' ? 'coal' : 'gov'; }
+  function drawSwitches(box) {
+    var off = layersOff();
+    [].forEach.call(box.querySelectorAll('.switch'), function (b) { var on = off.indexOf(b.dataset.layer) === -1; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   }
   function drawMonth(box, ms) {
     box.textContent = '';
@@ -712,7 +745,7 @@
       cell.appendChild(el('span', 'num', String(d)));
       ms.filter(function (x) { return x.date === key; }).forEach(function (x) {
         var b = look(x), chip = button(b.abbr, 'chip ' + b.cls + (x.pending ? ' pending' : ''), function () { location.hash = hrefOf(x); });
-        var says = x.body === 'Event' ? x.title + (x.time ? ', ' + clock(x.time) : '') :
+        var says = x.body === 'Grant' ? x.title + ': ' + x.what : x.body === 'Event' ? x.title + (x.time ? ', ' + clock(x.time) : '') :
           x.body + (x.time ? ', ' + clock(x.time) : '') + ': ' + (x.pending ? 'agenda not posted yet' : x.items + ' item' + (x.items === 1 ? '' : 's'));
         chip.title = says;
         chip.setAttribute('aria-label', says + ', ' + longDay(x.date));
@@ -725,12 +758,13 @@
   function meetingRow(x) {
     var b = look(x), a = el('a', 'mrow');
     a.href = hrefOf(x);
-    a.appendChild(el('span', 'tag ' + b.cls, b.abbr));
+    a.appendChild(el('span', 'tag ' + b.cls, b.tag || b.abbr));
     var t = el('span', 'mtext');
-    t.appendChild(el('strong', null, x.body === 'Event' ? x.title : x.body));
+    t.appendChild(el('strong', null, x.body === 'Event' || x.body === 'Grant' ? x.title : x.body));
     var bits = [shortDay(x.date)];
     if (x.time) bits.push(clock(x.time));
-    if (x.body === 'Event') { if (x.place) bits.push(x.place); }
+    if (x.body === 'Grant') bits.push(x.what);
+    else if (x.body === 'Event') { if (x.place) bits.push(x.place); }
     else bits.push(x.pending ? 'agenda not posted yet' : x.items + ' item' + (x.items === 1 ? '' : 's'));
     if (x.comments) bits.push('💬 ' + x.comments);
     t.appendChild(el('span', 'muted', bits.join(' · ')));
@@ -741,7 +775,7 @@
     box.textContent = '';
     var today = iso(new Date()), next = ms.filter(function (x) { return x.date >= today; }).slice(0, 8), past = ms.filter(function (x) { return x.date < today; }).slice(-3).reverse();
     box.appendChild(el('h2', null, 'Coming up'));
-    if (!next.length) box.appendChild(el('p', 'muted', 'No meetings on the calendar yet.'));
+    if (!next.length) box.appendChild(el('p', 'muted', layersOff().length ? 'Nothing coming up with the calendar\'s switches as they are.' : 'No meetings on the calendar yet.'));
     next.forEach(function (x) { box.appendChild(meetingRow(x)); });
     if (past.length) {
       box.appendChild(el('h3', null, 'Recently'));
@@ -762,7 +796,7 @@
     d.cases.forEach(function (x) { box.appendChild(caseRow(x)); });
     if (can) {
       var row = el('div', 'row');
-      row.appendChild(spotted(button('New case', 'small', function () { openCaseSheet(null); }), 'new-case'));
+      row.appendChild(spotted(button('New case', 'small', function () { openCaseSheet(null, 'Case'); }), 'new-case'));
       box.appendChild(row);
     }
   }
@@ -775,6 +809,34 @@
     t.appendChild(el('span', 'muted', x.updates ? 'Updated ' + shortDay(iso(new Date(x.latest))) + ' · ' + x.updates + ' update' + (x.updates === 1 ? '' : 's') : 'No updates yet'));
     a.appendChild(t);
     return a;
+  }
+  // Grants we're following (|M1911), below Recently: each grant still followed, with its deadline and amount; New grant for a Grant curator.
+  function drawGrants(box, d) {
+    box.textContent = '';
+    var can = canGrant(), list = d.grants || [];
+    if (!list.length && !can) { box.hidden = true; return; }
+    box.hidden = false;
+    box.appendChild(el('h2', null, 'Grants we\'re following'));
+    if (!list.length) box.appendChild(el('p', 'muted', 'No grants yet. Press New grant to start one.'));
+    list.forEach(function (x) {
+      var a = el('a', 'mrow');
+      a.href = '#/c/' + x.id;
+      a.appendChild(el('span', 'tag ' + GR.cls, GR.tag));
+      var t = el('span', 'mtext');
+      t.appendChild(el('strong', null, x.title));
+      t.appendChild(el('span', 'muted', [deadlineText(x.deadline, true), x.amount].filter(Boolean).join(' · ') || (x.updates ? x.updates + ' update' + (x.updates === 1 ? '' : 's') : 'No updates yet')));
+      a.appendChild(t);
+      box.appendChild(a);
+    });
+    if (can) {
+      var row = el('div', 'row');
+      row.appendChild(spotted(button('New grant', 'small', function () { openCaseSheet(null, 'Grant'); }), 'new-grant'));
+      box.appendChild(row);
+    }
+  }
+  function deadlineText(d, short) {
+    if (d === 'Open') return 'Deadline: Open' + (short ? '' : ', it takes applications any time');
+    return d ? 'Deadline: ' + (short ? shortDay(d) + ', ' + dayOf(d).getFullYear() : longDay(d)) : '';
   }
   function stamp(ms) {
     var d = new Date(ms);
@@ -791,18 +853,30 @@
     v.appendChild(head);
     api('case', { id: id }).then(function (d) {
       if (d.me) { state.me = d.me; drawWho(); }
-      var c = d.case, can = canCase(), open = c.state !== 'Closed', redraw = function () { drawCase(id); };
+      var c = d.case, grant = c.kind === 'Grant', noun = grant ? 'grant' : 'case', can = canManage(c.kind), open = c.state !== 'Closed', redraw = function () { drawCase(id); };
       head.textContent = '';
-      head.appendChild(el('span', 'tag ' + CS.cls, CS.abbr));
+      head.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
       head.appendChild(el('h1', null, c.title));
-      if (!open) head.appendChild(el('p', 'doc-wait', 'This case is closed: no more updates are coming.'));
+      if (!open) head.appendChild(el('p', 'doc-wait', 'This ' + noun + ' is closed: no more updates are coming.'));
+      if (grant && (c.deadline || c.amount)) {
+        var facts = el('div', 'grant-facts');
+        if (c.deadline) facts.appendChild(el('p', 'when', deadlineText(c.deadline)));
+        if (c.amount) facts.appendChild(el('p', 'grant-amount', 'Amount: ' + c.amount));
+        head.appendChild(facts);
+      }
       if (c.summary) head.appendChild(el('p', 'note', c.summary));
       if (c.dockets.length) head.appendChild(el('p', 'muted', 'Docket number' + (c.dockets.length === 1 ? '' : 's') + ': ' + c.dockets.join(', ')));
+      if (grant && c.dates.length) {
+        head.appendChild(el('h3', null, 'Important dates'));
+        var ul = el('ul', 'grant-dates');
+        c.dates.forEach(function (x) { ul.appendChild(el('li', null, shortDay(x.date) + ', ' + dayOf(x.date).getFullYear() + ' · ' + x.what)); });
+        head.appendChild(ul);
+      }
       if (can) {
         var tools = el('div', 'row');
         tools.appendChild(button('Change', 'small', function () { openCaseSheet(c); }));
-        var cl = button(open ? 'Close the case' : 'Reopen', 'small', function () {
-          if (open && !confirm('Close this case? It leaves the home page, its page stays, and no more updates can be posted. You can reopen it.')) return;
+        var cl = button(open ? 'Close the ' + noun : 'Reopen', 'small', function () {
+          if (open && !confirm('Close this ' + noun + '? It leaves the home page, its page stays, and no more updates can be posted. You can reopen it.')) return;
           act(cl, open ? 'Closing…' : 'Reopening…', function () { return api('closeCase', { id: id, closed: open }); }, open ? 'Closed.' : 'Reopened.').then(redraw, function () {});
         });
         tools.appendChild(cl);
@@ -816,9 +890,9 @@
   }
   // Subscribe to updates on this case (|Q1148): no account needed. Each box says why we ask (|Q1161, your words).
   function subscribeBox(c) {
-    var box = spotted(el('section', 'card subscribe'), 'case-subscribe');
-    box.appendChild(el('h2', null, 'Subscribe to updates on this case'));
-    box.appendChild(el('p', 'muted', 'An email each time there\'s news on this case. You don\'t need an MCEW account.'));
+    var box = spotted(el('section', 'card subscribe'), 'case-subscribe'), noun = c.kind === 'Grant' ? 'grant' : 'case';
+    box.appendChild(el('h2', null, 'Subscribe to updates on this ' + noun));
+    box.appendChild(el('p', 'muted', 'An email each time there\'s news on this ' + noun + '. You don\'t need an MCEW account.'));
     var form = el('form', 'sub-form'), err = el('p', 'err');
     form.noValidate = true;
     var field = function (label, type, max, why, auto) {
@@ -829,10 +903,10 @@
       form.appendChild(el('p', 'hint why', why));
       return i;
     };
-    var email = field('Email', 'email', 120, 'For this case\'s updates, and to contact you about it. Nothing else.', 'email');
+    var email = field('Email', 'email', 120, 'For this ' + noun + '\'s updates, and to contact you about it. Nothing else.', 'email');
     var first = field('First name', 'text', 40, 'So our emails can greet you by name.', 'given-name');
-    var last = field('Last name (optional)', 'text', 40, 'Only its first letter shows to the people running this case.', 'family-name');
-    var zip = field('Zip code (optional)', 'text', 5, 'To map where interest in this case comes from.', 'postal-code');
+    var last = field('Last name (optional)', 'text', 40, 'Only its first letter shows to the people running this ' + noun + '.', 'family-name');
+    var zip = field('Zip code (optional)', 'text', 5, 'To map where interest in this ' + noun + ' comes from.', 'postal-code');
     zip.inputMode = 'numeric';
     form.appendChild(err);
     var go = button('Subscribe', 'primary', function () {});
@@ -855,7 +929,7 @@
     box.appendChild(el('h2', null, 'Updates'));
     if (can && open) {
       var comp = spotted(el('div', 'composer case-composer'), 'case-post'), ta = el('textarea'), n = c.subscribers ? c.subscribers.subscribed : 0;
-      ta.rows = 3; ta.maxLength = 3000; ta.placeholder = 'What\'s new on this case'; ta.setAttribute('aria-label', 'The update');
+      ta.rows = 3; ta.maxLength = 3000; ta.placeholder = 'What\'s new on this ' + (c.kind === 'Grant' ? 'grant' : 'case'); ta.setAttribute('aria-label', 'The update');
       var lab = el('label', 'check'), tick = el('input');
       tick.type = 'checkbox'; tick.checked = true;
       lab.appendChild(tick); lab.appendChild(document.createTextNode(' Email the subscribers (' + n + ')'));
@@ -890,11 +964,11 @@
   }
   // What's on the case, by date: agenda items (with their meetings and results) and events; then its documents.
   function onCaseBox(c, can, redraw) {
-    var box = spotted(el('section', 'card on-case'), 'case-on');
-    box.appendChild(el('h2', null, 'On this case'));
-    if (!c.dated.length && !c.docs.length && !c.docsHidden) box.appendChild(el('p', 'muted', can ? 'Nothing yet. Use Add to a case in an agenda item\'s ⋯, on an event\'s page, or on a document.' : 'Nothing yet.'));
+    var noun = c.kind === 'Grant' ? 'grant' : 'case', box = spotted(el('section', 'card on-case'), 'case-on');
+    box.appendChild(el('h2', null, 'On this ' + noun));
+    if (!c.dated.length && !c.docs.length && !c.docsHidden) box.appendChild(el('p', 'muted', can ? 'Nothing yet. Use ' + addLabel() + ' in an agenda item\'s ⋯, on an event\'s page, or on a document.' : 'Nothing yet.'));
     var takeOff = function (t, b) {
-      if (!confirm('Take this off the case?')) return;
+      if (!confirm('Take this off the ' + noun + '?')) return;
       act(b, 'Taking off…', function () { return api('untagCase', { id: c.id, target: t }); }, 'Taken off.').then(redraw, function () {});
     };
     c.dated.forEach(function (x) {
@@ -948,7 +1022,7 @@
       box.appendChild(r);
     });
     if (c.docsHidden) {
-      var p = el('p', 'muted', c.docsHidden + ' document' + (c.docsHidden === 1 ? '' : 's') + ' on this case for members. ');
+      var p = el('p', 'muted', c.docsHidden + ' document' + (c.docsHidden === 1 ? '' : 's') + ' on this ' + noun + ' for members. ');
       var si = button('Sign in to see ' + (c.docsHidden === 1 ? 'it' : 'them'), 'small link', function () { openSignIn(); });
       p.appendChild(si);
       box.appendChild(p);
@@ -981,11 +1055,12 @@
     c.appendChild(el('p', 'muted', kind === 'confirm' ? 'Confirming…' : 'Unsubscribing…'));
     v.appendChild(c);
     api(kind === 'confirm' ? 'confirmSub' : 'unsubscribe', { sub: tok }).then(function (d) {
+      var grant = d.kind === 'Grant', noun = grant ? 'grant' : 'case';
       c.textContent = '';
-      c.appendChild(el('span', 'tag ' + CS.cls, CS.abbr));
+      c.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
       c.appendChild(el('h1', null, kind === 'confirm' ? 'You\'re subscribed' : 'You\'re unsubscribed'));
       c.appendChild(el('p', null, kind === 'confirm' ? 'You\'ll get an email each time there\'s news on ' + d.title + '.' : 'No more emails will come about ' + d.title + '.'));
-      var a = el('a', 'btn small', kind === 'confirm' ? 'Go to the case' : 'Go to the case, to subscribe again'); a.href = '#/c/' + d.id;
+      var a = el('a', 'btn small', kind === 'confirm' ? 'Go to the ' + noun : 'Go to the ' + noun + ', to subscribe again'); a.href = '#/c/' + d.id;
       var row = el('div', 'row'); row.appendChild(a); c.appendChild(row);
     }, function (err) { failed(c, err); });
   }
@@ -996,7 +1071,7 @@
       chooser = el('div', 'scrim'); chooser.id = 'casechooser';
       var sh = el('div', 'sheet'), hd = el('div', 'sheet-head');
       sh.setAttribute('role', 'dialog');
-      hd.appendChild(el('h2', null, 'Add to a case'));
+      hd.appendChild(el('h2', 'cc-head', 'Add to a case'));
       var x = el('button', 'x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.title = 'Close';
       x.addEventListener('click', function () { chooser.hidden = true; });
       hd.appendChild(x); sh.appendChild(hd);
@@ -1007,6 +1082,7 @@
       document.body.appendChild(chooser);
     }
     var list = chooser.querySelector('.cc-list');
+    chooser.querySelector('.cc-head').textContent = addLabel();
     chooser.querySelector('.cc-what').textContent = label;
     list.textContent = '';
     list.appendChild(el('p', 'muted', 'Loading the cases…'));
@@ -1014,8 +1090,14 @@
     var draw = function () {
       api('cases', { target: target }).then(function (d) {
         list.textContent = '';
-        if (!d.cases.length) list.appendChild(el('p', 'muted', 'No cases yet.'));
-        d.cases.forEach(function (c) {
+        // The cases for a Caseworker, the grants for a Grant curator; both, under their names, for someone who runs both.
+        var groups = [];
+        if (canCase()) groups.push(['Cases', d.cases, 'No cases yet.']);
+        if (canGrant()) groups.push(['Grants', d.grants || [], 'No grants yet.']);
+        groups.forEach(function (gp) {
+        if (groups.length > 1) list.appendChild(el('h3', 'cc-group', gp[0]));
+        if (!gp[1].length) list.appendChild(el('p', 'muted', gp[2]));
+        gp[1].forEach(function (c) {
           var r = el('div', 'cc-row');
           r.appendChild(el('span', 'cc-title', (c.on ? '✓ ' : '') + c.title));
           var b = button(c.on ? 'Take off' : 'Add', 'small' + (c.on ? '' : ' primary'), function () {
@@ -1024,8 +1106,10 @@
           r.appendChild(b);
           list.appendChild(r);
         });
+        });
         var row = el('div', 'row');
-        row.appendChild(button('New case', 'small', function () { chooser.hidden = true; openCaseSheet(null); }));
+        if (canCase()) row.appendChild(button('New case', 'small', function () { chooser.hidden = true; openCaseSheet(null, 'Case'); }));
+        if (canGrant()) row.appendChild(button('New grant', 'small', function () { chooser.hidden = true; openCaseSheet(null, 'Grant'); }));
         list.appendChild(row);
       }, function (err) { failed(list, err); });
     };
@@ -1035,8 +1119,9 @@
   // items, rather than knowing docket numbers (your words, Dec 23): an item's docket number comes with it, so later items with
   // the same number join the case by themselves; one with none is put on the case as it is. A number not on any agenda yet
   // can still be added from the search box.
-  var caseSheet = null, cp = { dockets: [], items: {}, body: '', list: null };
-  function openCaseSheet(c) {
+  var caseSheet = null, cp = { dockets: [], items: {}, body: '', list: null, kind: 'Case' };
+  // A grant's sheet (round 2) adds its deadline (a date, or Open), its amount or award range, and its important dates.
+  function openCaseSheet(c, kind) {
     if (!caseSheet) {
       caseSheet = el('div', 'scrim'); caseSheet.id = 'casesheet';
       var f = el('form', 'sheet wide'); f.noValidate = true;
@@ -1047,6 +1132,17 @@
       hd.appendChild(x); f.appendChild(hd);
       var lt = el('label', null, 'Title'), ti = el('input', 'cs-title'); ti.maxLength = 120; lt.appendChild(ti); f.appendChild(lt);
       var ls = el('label', null, 'A few lines on what it is'), su = el('textarea', 'cs-summary'); su.rows = 3; su.maxLength = 1500; ls.appendChild(su); f.appendChild(ls);
+      var gf = el('div', 'cs-grant');
+      var ld = el('label', null, 'Deadline'), dl = el('input', 'cs-deadline'); dl.type = 'date'; ld.appendChild(dl); gf.appendChild(ld);
+      var lo = el('label', 'check'), op = el('input', 'cs-open'); op.type = 'checkbox';
+      op.addEventListener('change', function () { dl.disabled = op.checked; if (op.checked) dl.value = ''; });
+      lo.appendChild(op); lo.appendChild(document.createTextNode(' Open: it takes applications any time')); gf.appendChild(lo);
+      var la = el('label', null, 'Amount or award range (optional)'), am = el('input', 'cs-amount'); am.maxLength = 80; am.placeholder = '$5,000 to $25,000'; la.appendChild(am); gf.appendChild(la);
+      gf.appendChild(el('p', 'label', 'Important dates (optional)'));
+      gf.appendChild(el('div', 'cs-dates'));
+      gf.appendChild(button('Add a date', 'small', function () { addDateRow({ date: '', what: '' }); }));
+      gf.appendChild(el('p', 'hint', 'They show on this grant\'s page, and on the calendar when its Grants switch is on.'));
+      f.appendChild(gf);
       var pick = el('div', 'places-box cs-pick');
       pick.appendChild(el('p', 'label', 'Its agenda items'));
       pick.appendChild(el('div', 'chips cs-chosen'));
@@ -1073,7 +1169,13 @@
         e.preventDefault();
         var id = caseSheet.dataset.id || '';
         caseSheet.querySelector('.cs-err').textContent = '';
-        act(save, 'Saving…', function () { return api('saveCase', { id: id, title: ti.value, summary: su.value, dockets: cp.dockets.join(', '), items: Object.keys(cp.items) }); }, id ? 'Saved.' : 'Case made.').then(function (d) {
+        var body = { id: id, kind: cp.kind, title: ti.value, summary: su.value, dockets: cp.dockets.join(', '), items: Object.keys(cp.items) };
+        if (cp.kind === 'Grant') {
+          body.deadline = op.checked ? 'Open' : dl.value; body.amount = am.value;
+          body.dates = [].map.call(caseSheet.querySelectorAll('.cs-date'), function (r) { return { date: r.querySelector('input[type=date]').value, what: r.querySelector('.cs-what').value }; })
+            .filter(function (x) { return x.date || x.what.trim(); });
+        }
+        act(save, 'Saving…', function () { return api('saveCase', body); }, id ? 'Saved.' : cp.kind === 'Grant' ? 'Grant made.' : 'Case made.').then(function (d) {
           caseSheet.hidden = true;
           if (location.hash === '#/c/' + d.id) route(); else location.hash = '#/c/' + d.id;
         }, function (err) { caseSheet.querySelector('.cs-err').textContent = err.message; });
@@ -1082,16 +1184,34 @@
       caseSheet.addEventListener('click', function (e) { if (e.target === caseSheet) caseSheet.hidden = true; });
       document.body.appendChild(caseSheet);
     }
+    cp.kind = c ? c.kind || 'Case' : kind === 'Grant' ? 'Grant' : 'Case';
+    var grant = cp.kind === 'Grant';
     caseSheet.dataset.id = c ? c.id : '';
-    caseSheet.querySelector('.cs-head').textContent = c ? 'Change the case' : 'New case';
+    caseSheet.querySelector('.cs-head').textContent = c ? 'Change the ' + (grant ? 'grant' : 'case') : grant ? 'New grant' : 'New case';
     caseSheet.querySelector('.cs-title').value = c ? c.title : '';
     caseSheet.querySelector('.cs-summary').value = c ? c.summary : '';
+    caseSheet.querySelector('.cs-grant').hidden = !grant;
+    var dlIn = caseSheet.querySelector('.cs-deadline'), opIn = caseSheet.querySelector('.cs-open');
+    opIn.checked = !!(c && c.deadline === 'Open'); dlIn.disabled = opIn.checked; dlIn.value = c && /^\d/.test(c.deadline || '') ? c.deadline : '';
+    caseSheet.querySelector('.cs-amount').value = c ? c.amount || '' : '';
+    caseSheet.querySelector('.cs-dates').textContent = '';
+    ((c && c.dates) || []).forEach(addDateRow);
+    caseSheet.querySelector('.cs-pick .label').textContent = grant ? 'Its agenda items (optional)' : 'Its agenda items';
     caseSheet.querySelector('.cs-q').value = '';
     caseSheet.querySelector('.cs-err').textContent = '';
     cp.dockets = c ? c.dockets.slice() : []; cp.items = {}; cp.body = '';
     caseSheet.hidden = false;
     drawPick();
     if (!cp.list) api('items').then(function (d) { cp.list = d.items; drawPick(); }, function (err) { caseSheet.querySelector('.cs-count').textContent = err.message; });
+  }
+  // One important date of a grant: its day and what it is, with × to take it off.
+  function addDateRow(x) {
+    var r = el('div', 'cs-date'), d = el('input'), w = el('input', 'cs-what');
+    d.type = 'date'; d.value = x.date || ''; d.setAttribute('aria-label', 'The date');
+    w.maxLength = 80; w.placeholder = 'What it is: Letter of intent due'; w.value = x.what || ''; w.setAttribute('aria-label', 'What it is');
+    var xb = button('×', 'small link', function () { r.remove(); }); xb.setAttribute('aria-label', 'Take off this date');
+    r.appendChild(d); r.appendChild(w); r.appendChild(xb);
+    caseSheet.querySelector('.cs-dates').appendChild(r);
   }
   function docketOf(x) { return String(x.caseId || '').trim().toUpperCase(); }
   function pickLabel(x) { var b = BODIES[x.body]; return (b ? b.abbr : x.body) + ' ' + shortDay(x.date) + ' · Item ' + x.item; }
@@ -1378,7 +1498,7 @@
     // so nobody has to find it in a menu; then ⋯, for an archivist or an admin, with Record result and Report live (your |C1350, Dec 12).
     var recorder = canRecord() && !/^ev\|/.test(it.key);
     // A Caseworker's Add to a case (|S10-P4), in the same ⋯: on an agenda item, not on the meeting's own.
-    var caser = canCase() && !it.own && !/^ev\|/.test(it.key);
+    var caser = (canCase() || canGrant()) && !it.own && !/^ev\|/.test(it.key);
     var live = Array.isArray(it.live) ? liveBox(it) : null;
     var tools = el('span', 'item-tools');
     if (!it.own && (it.pin === 'Approved' || isAdmin())) {
@@ -1401,7 +1521,7 @@
       }), 'menu-result');
       if (recorder && !/\|meeting$/.test(it.key)) menu.appendChild(rb);   // the meeting's own notes have no result
       if (recorder && live) menu.appendChild(sp(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
-      if (caser) menu.appendChild(spotted(button('Add to a case', 'small', function () {
+      if (caser) menu.appendChild(spotted(button(addLabel(), 'small', function () {
         closeMenu(); openCaseChooser('item:' + it.key, (it.item ? 'Item ' + it.item : 'This item') + (it.caseId ? ' · ' + it.caseId : '') + (it.subject ? ': ' + it.subject : ''));
       }), 'menu-case'));
       [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
@@ -1476,10 +1596,10 @@
       if (e.place) c.appendChild(el('p', 'muted', e.place));
       if (e.note) c.appendChild(el('p', 'note', e.note));
       if (e.link) { var l = el('a', 'src', 'More about it'); l.href = e.link; l.target = '_blank'; l.rel = 'noopener'; c.appendChild(l); }
-      if (isAdmin() || canCase()) {
+      if (isAdmin() || canCase() || canGrant()) {
         var row = el('div', 'row');
         if (isAdmin()) row.appendChild(button('Change', 'small', function () { openEntry(e); }));
-        if (canCase()) row.appendChild(button('Add to a case', 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
+        if (canCase() || canGrant()) row.appendChild(button(addLabel(), 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
         c.appendChild(row);
       }
       if (focus) { state.open[e.key] = true; state.focus = focus; }
@@ -1961,10 +2081,10 @@
       }
     }
     if (x.state === 'Waiting') body.appendChild(el('p', 'doc-wait', x.mine && !admin ? 'Waiting for an admin to approve it: only you and the admins can see it.' : 'Waiting for approval'));
-    var onCase = canCase() && x.state === 'Approved';   // a Caseworker's Add to a case (|S10-P4)
+    var onCase = (canCase() || canGrant()) && x.state === 'Approved';   // Add to a case, or a grant (|S10-P4)
     if (admin || (x.mine && x.state === 'Waiting') || onCase) {
       var acts = el('div', 'c-acts');
-      if (onCase) acts.appendChild(button('Add to a case', 'small link', function () { openCaseChooser('doc:' + x.id, x.title); }));
+      if (onCase) acts.appendChild(button(addLabel(), 'small link', function () { openCaseChooser('doc:' + x.id, x.title); }));
       if (admin) acts.appendChild(button(x.state === 'Waiting' ? 'Approve…' : 'Places', 'small link', function () { openDocSheet({ mode: 'edit', doc: x }, redraw); }));
       // Remove, for an admin and for a member's own while it waits (|S0-U21: plain, formal words on buttons).
       var rm = button('Remove', 'small link', function () {
@@ -2565,7 +2685,7 @@
   if (state.token) api('me').then(function (d) {
     var was = state.me;
     state.me = d.me; state.guides = d.guides || []; if (!d.me) signedOut(); drawWho();
-    if (d.me && (d.me.admin || d.me.archivist || d.me.caseworker) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist && was.caseworker === d.me.caseworker)) route();
+    if (d.me && (d.me.admin || d.me.archivist || d.me.caseworker || d.me.curator) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist && was.caseworker === d.me.caseworker && was.curator === d.me.curator)) route();
     else if (/^#\/guide\//.test(location.hash)) route();   // a guide opened from a link waits for this answer
     else if ($('pills')) drawPills($('pills'));          // the guides' pills, once it's known which this person reads
     autoTour();

@@ -61,7 +61,8 @@ var TAB = {
   times: { name: 'Meeting times', head: ['Meeting', 'Session', 'Called to order', 'Adjourned', 'By', 'At'] },
   // Cases we're following (|S10-P4, Dec 23, 2026), kept by Cases.js. A case: its few lines, its docket numbers (agenda items
   // with one of them show on it by themselves), and State Following or Closed. Kind is Case (Grant comes in round 2).
-  cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated'] },
+  // A Grant (round 2) adds its Deadline (a date, or Open), its Amount or award range, and its important Dates, a line each.
+  cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated', 'Deadline', 'Amount', 'Dates'] },
   // A case's updates, newest last. Emailed: whether it went to the subscribers; Sent of Meant: how many it reached.
   caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant'] },
   // What's tagged to a case: item:<an agenda item's key>, ev:<an event's id> or doc:<a document's id>. Public: a document
@@ -582,7 +583,7 @@ function accountOf_(token, need) {
   if (Date.now() - ms_(s['Last used']) > 36e5) set_(TAB.sessions, s._row, 'Last used', new Date());
   return a;
 }
-function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: isAdmin_(a), archivist: hasRole_(a, 'archivist'), caseworker: hasRole_(a, 'caseworker') } : null; }
+function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: isAdmin_(a), archivist: hasRole_(a, 'archivist'), caseworker: hasRole_(a, 'caseworker'), curator: hasRole_(a, 'grant curator') } : null; }
 // A person's roles (|S10-P4, |Q1156 (a)): the Accounts tab's Role cell holds one or several, with commas, as
 // "Archivist, Caseworker", in any order and any case. Blank, or Member: a member.
 function rolesOf_(a) { return a ? String(a.Role || '').split(',').map(function (r) { return r.trim().toLowerCase(); }).filter(Boolean) : []; }
@@ -592,6 +593,8 @@ function isAdmin_(a) { return hasRole_(a, 'admin'); }
 function recorder_(a) { return isAdmin_(a) || hasRole_(a, 'archivist'); }
 // A Caseworker or an admin (|S10-P4, |Q1152): makes and closes cases, tags things to them, posts their updates and emails them.
 function caseworker_(a) { return isAdmin_(a) || hasRole_(a, 'caseworker'); }
+// A Grant curator or an admin (|Q1158): the same, for grants.
+function grantCurator_(a) { return isAdmin_(a) || hasRole_(a, 'grant curator'); }
 function emailOf_(v) {
   var e = String(v || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 120) throw new Error('That doesn\'t look like an email address.');
@@ -659,7 +662,7 @@ function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a)
 function guidesFor_(a) {
   if (!a) return [];
   guideAdds_();
-  var sees = { member: true, archivist: recorder_(a), admin: isAdmin_(a), caseworker: caseworker_(a) }, by = {}, order = [];
+  var sees = { member: true, archivist: recorder_(a), admin: isAdmin_(a), caseworker: caseworker_(a), 'grant curator': grantCurator_(a) }, by = {}, order = [];
   rows_(TAB.guides).forEach(function (r) {
     var name = String(r.Guide).trim(), who = String(r.Who || 'Member').trim().toLowerCase(), text = String(r.Text || '').trim();
     if (!name || !sees[who] || !(String(r.Heading || '').trim() || text)) return;

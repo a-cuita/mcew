@@ -91,7 +91,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('the calendar opens on December 2026, with CC on the 1st, PC on the 10th and BOA on the 17th: ' + chips.join(' '),
       (await pg.textContent('.month-head h2')) === 'December 2026' && chips.join(' ') === '1:CC 10:PC 17:BOA', chips);
     check('today, the 3rd, is marked', (await pg.$eval('.day.today .num', e => e.textContent)) === '3', null);
-    check('signed out, there\'s no Add to the calendar', !(await pg.$('.intro .btn')), null);
+    check('signed out, there\'s no Add to the calendar', !(await pg.$('.intro .row .btn')), null);
+    check('the calendar\'s switches, where its legend was (|Q1159): Local government, Coalition events, Grants, each with its colours, all on',
+      (await pg.$$eval('.switches .switch', bs => bs.map(b => b.textContent + ':' + b.getAttribute('aria-pressed')).join('|'))) === 'CCPCBOA Local government:true|EV Coalition events:true|GR Grants:true', await pg.$$eval('.switches .switch', bs => bs.map(b => b.textContent)));
     const coming = await pg.$$eval('.mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()));
     check('coming up: the Planning Commission on the 10th, then the Board of Adjustment on the 17th; recently: the Council on the 1st', /^PC Planning Commission Thu, Dec 10 · 1 item/.test(coming[0]) &&
       /^BOA Board of Adjustment Thu, Dec 17 · 2 items/.test(coming[1]) && /^CC City Council Tue, Dec 1 · 2 items/.test(coming[2]), coming);
@@ -1232,6 +1234,63 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
     check('closing: no page errors', errs.length === 0, errs);
     await ctx.close();
+    // Grants (round 2): a Grant curator's grant, its dates on the calendar, and the calendar's switches.
+    accounts.find(r => r[1] === 'ana@example.org')[3] = 'Grant curator';
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.waitForSelector('[data-guide="grants"]:not([hidden])');
+    const gOrder = await pg.$$eval('#view > *', es => es.filter(e => !e.hidden).map(e => e.getAttribute('data-guide') || e.className).join(','));
+    check('a Grant curator: Grants we\'re following below Coming up and Recently, "No grants yet", and New grant; no Cases section with no cases to run', /coming-up,grants$/.test(gOrder) &&
+      /No grants yet\. Press New grant to start one\./.test(await pg.textContent('[data-guide="grants"]')) && !!(await pg.$('[data-guide="new-grant"]')) && !/cases/.test(gOrder), gOrder);
+    await pg.click('[data-guide="new-grant"]');
+    await pg.waitForSelector('#casesheet:not([hidden])');
+    check('New grant: a deadline or Open, an amount or award range, important dates, and its agenda items optional', (await pg.textContent('#casesheet .cs-head')) === 'New grant' && await pg.isVisible('#casesheet .cs-deadline') &&
+      /Open: it takes applications any time/.test(await pg.textContent('#casesheet .cs-grant')) && await pg.isVisible('#casesheet .cs-amount') && (await pg.textContent('#casesheet .cs-pick .label')) === 'Its agenda items (optional)', null);
+    await pg.fill('#casesheet .cs-title', 'Section 319 grants');
+    await pg.fill('#casesheet .cs-summary', 'Nonpoint source pollution projects in our watersheds.');
+    await pg.fill('#casesheet .cs-deadline', '2026-12-15');
+    await pg.fill('#casesheet .cs-amount', '$5,000 to $25,000');
+    await pg.click('#casesheet .cs-grant .btn >> text=Add a date'); await pg.click('#casesheet .cs-grant .btn >> text=Add a date');
+    await pg.fill('#casesheet .cs-date >> nth=0 >> input[type=date]', '2026-12-30'); await pg.fill('#casesheet .cs-date >> nth=0 >> .cs-what', 'Letter of intent due');
+    await pg.fill('#casesheet .cs-date >> nth=1 >> input[type=date]', '2026-12-08'); await pg.fill('#casesheet .cs-date >> nth=1 >> .cs-what', 'Webinar');
+    check('on a phone, New grant doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await pg.click('#casesheet .btn.primary');
+    await pg.waitForSelector('.grant-dates');
+    const gid = (await pg.evaluate(() => location.hash)).slice(4);
+    check('the grant\'s page: GRANT, its deadline, amount, few lines, and its important dates in date order', (await pg.textContent('#view > .card .tag')) === 'GRANT' &&
+      (await pg.textContent('.grant-facts .when')) === 'Deadline: Tuesday, December 15, 2026' && (await pg.textContent('.grant-amount')) === 'Amount: $5,000 to $25,000' &&
+      (await pg.$$eval('.grant-dates li', ls => ls.map(l => l.textContent).join('|'))) === 'Tue, Dec 8, 2026 · Webinar|Wed, Dec 30, 2026 · Letter of intent due', gid);
+    check('…"Subscribe to updates on this grant", "On this grant", and Close the grant', (await pg.textContent('.subscribe h2')) === 'Subscribe to updates on this grant' && (await pg.textContent('.on-case h2')) === 'On this grant' &&
+      !!(await pg.$('#view .btn >> text=Close the grant')) && /this grant's updates/.test(await pg.textContent('.sub-form')), null);
+    await shot(pg, '25-grant');
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('[data-guide="grants"] .mrow');
+    const gChips = async () => pg.$$eval('.grid .day', ds => ds.filter(d => d.querySelector('.chip.gr')).map(d => d.querySelector('.num').textContent).join(','));
+    check('the calendar: GR on the 8th, 15th and 30th; Coming up has the webinar; Grants we\'re following has the grant with its deadline and amount', (await gChips()) === '8,15,30' &&
+      /^GRANT Section 319 grants Tue, Dec 8 · Webinar$/.test((await pg.$$eval('[data-guide="coming-up"] .mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()))).find(t => /^GRANT/.test(t)) || '') &&
+      /^GRANT Section 319 grants Deadline: Tue, Dec 15, 2026 · \$5,000 to \$25,000$/.test((await pg.$eval('[data-guide="grants"] .mrow', e => e.innerText)).replace(/\s+/g, ' ').trim()), await gChips());
+    await shot(pg, '26-calendar-grants');
+    await pg.click('.switches .switch[data-layer=grants]');
+    check('Grants switched off: no GR on the calendar, none in Coming up', (await gChips()) === '' && !(await pg.$$eval('[data-guide="coming-up"] .mrow', rs => rs.some(r => /^GRANT/.test(r.innerText)))) &&
+      (await pg.getAttribute('.switches .switch[data-layer=grants]', 'aria-pressed')) === 'false', null);
+    await pg.reload(); await pg.waitForSelector('.grid .chip');
+    check('…and this phone remembers it', (await gChips()) === '' && (await pg.getAttribute('.switches .switch[data-layer=grants]', 'aria-pressed')) === 'false', null);
+    await pg.click('.switches .switch[data-layer=grants]');
+    await pg.click('.switches .switch[data-layer=gov]');
+    check('Local government off, Grants back on: only the grant\'s days have chips', (await pg.$$eval('.grid .day', ds => ds.filter(d => d.querySelector('.chip')).map(d => d.querySelector('.num').textContent).join(','))) === '8,15,30', null);
+    await pg.click('.switches .switch[data-layer=gov]');
+    check('…and Local government back on: CC on the 1st again', (await pg.$$eval('.grid .day', ds => ds.filter(d => d.querySelector('.chip.cc')).map(d => d.querySelector('.num').textContent).join(','))).split(',')[0] === '1', null);
+    await pg.click('.grid .chip.gr >> nth=0');
+    await pg.waitForSelector('.grant-dates');
+    check('a GR chip opens the grant', (await pg.evaluate(() => location.hash)) === '#/c/' + gid, null);
+    await pg.goto(SITE + '#/m/2026-12-01/city-council'); await pg.waitForSelector(it7 + ' .item-top .more');
+    await pg.click(it7 + ' .item-top .more');
+    check('an item\'s ⋯, for a Grant curator: Add to a grant', (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Add to a grant', null);
+    await pg.click(it7 + ' [data-guide="menu-case"]'); await pg.waitForSelector('#casechooser:not([hidden]) .cc-row');
+    check('…its chooser: "Add to a grant", the grant, and New grant', (await pg.textContent('#casechooser .cc-head')) === 'Add to a grant' && /^Section 319 grants/.test(await pg.textContent('#casechooser .cc-row')) &&
+      !!(await pg.$('#casechooser .btn >> text=New grant')) && !(await pg.$('#casechooser .btn >> text=New case')), null);
+    check('grants: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
     // The warning, for an admin: without the review sentence.
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'owner@example.org');

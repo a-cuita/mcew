@@ -180,6 +180,47 @@ check('a case made with a picked item that has no docket number: on it by hand, 
 check('a picked item that isn\'t on the docket: refused', /isn't on the docket/.test(api('saveCase', { token: sam, title: 'X', items: ['2026-12-01|City Council|99'] }).error), null);
 check('the agenda to pick from carries each item\'s address', api('items', { token: sam }).data.items.some(i => i.address === '1401 North Decatur Street'), null);
 
+// Grants (round 2, |M1911, |Q1158, |Q1159): the same machine, run by a Grant curator.
+book.sheets.Cases.data[0] = book.sheets.Cases.data[0].slice(0, 9);   // a Cases tab from before round 2
+g.caseHeadDone_ = false;
+api('cases', {});
+check('a Cases tab from before round 2 gains Deadline, Amount and Dates at its end', book.sheets.Cases.data[0].slice(9).join('|') === 'Deadline|Amount|Dates', book.sheets.Cases.data[0]);
+check('a Caseworker can\'t make a grant', /Only a Grant curator or an admin/.test(api('saveCase', { token: sam, kind: 'Grant', title: 'X' }).error), null);
+acct('ana@example.org')[3] = 'Grant curator';
+const anaMe = api('me', { token: ana }).data.me;
+check('Role "Grant curator": a Grant curator, nothing else', anaMe.curator === true && anaMe.caseworker === false && anaMe.admin === false, anaMe);
+check('a grant\'s deadline is a date or Open; each important date needs its date and what it is',
+  /a date, or Open/.test(api('saveCase', { token: ana, kind: 'Grant', title: 'X', deadline: 'soon' }).error) &&
+  /needs its date/.test(api('saveCase', { token: ana, kind: 'Grant', title: 'X', dates: [{ date: '', what: 'x' }] }).error) &&
+  /Say what each important date is/.test(api('saveCase', { token: ana, kind: 'Grant', title: 'X', dates: [{ date: '2027-01-05', what: ' ' }] }).error), null);
+const gr = api('saveCase', { token: ana, kind: 'Grant', title: 'Section 319 grants', summary: 'Nonpoint source pollution projects.', deadline: '2027-01-15', amount: '$5,000 to $25,000',
+  dates: [{ date: '2027-01-05', what: 'Letter of intent due' }, { date: '2026-12-30', what: 'Webinar' }] }).data.id;
+const grRow = () => book.sheets.Cases.data.find(r => r[0] === gr);
+check('a Grant curator makes one: Kind Grant, its deadline as text, its amount, its dates a line each', grRow()[1] === 'Grant' && grRow()[9] === "'2027-01-15" && grRow()[10] === '$5,000 to $25,000' &&
+  grRow()[11] === '2027-01-05 | Letter of intent due\n2026-12-30 | Webinar', grRow());
+home = api('cases', {}).data;
+check('the home page: the grant in grants, with its deadline and amount, not in cases', home.grants.length === 1 && home.grants[0].deadline === '2027-01-15' && home.grants[0].amount === '$5,000 to $25,000' &&
+  !home.cases.some(c => c.id === gr), home.grants);
+check('…and its dates for the calendar, in date order: the webinar, the letter of intent, the deadline', home.grantDates.map(d => d.date + ' ' + d.what).join(' / ') === '2026-12-30 Webinar / 2027-01-05 Letter of intent due / 2027-01-15 Deadline' &&
+  home.grantDates.every(d => d.id === gr && d.title === 'Section 319 grants'), home.grantDates);
+pg = api('case', { id: gr, token: ana }).data;
+check('its page: Kind Grant, deadline, amount, dates in order; the curator runs it', pg.case.kind === 'Grant' && pg.case.deadline === '2027-01-15' && pg.case.dates.map(d => d.what).join('|') === 'Webinar|Letter of intent due' &&
+  pg.can === true && 'subscribers' in pg.case, pg.case);
+check('a Caseworker doesn\'t run grants, and a Grant curator doesn\'t run cases', api('case', { id: gr, token: sam }).data.can === false && /Only a Grant curator/.test(api('postUpdate', { token: sam, id: gr, text: 'x' }).error) &&
+  /Only a Caseworker/.test(api('postUpdate', { token: ana, id: k1, text: 'x' }).error) && /Only a Caseworker/.test(api('tagCase', { token: ana, id: k1, target: 'ev:' + ev }).error), null);
+check('a Grant curator puts a document on the grant; the chooser marks it on the grant only for them', api('tagCase', { token: ana, id: gr, target: 'doc:' + d1 }).ok &&
+  api('cases', { token: ana, target: 'doc:' + d1 }).data.grants[0].on === true && !('on' in api('cases', { token: ana, target: 'doc:' + d1 }).data.cases[0]), null);
+api('subscribe', { id: gr, email: 'eve@example.org', first: 'Eve' });
+const gm = mail[mail.length - 1];
+check('subscribing to a grant: its email speaks of the grant', gm.subject === 'Confirm: updates on Section 319 grants' && /your email is for this grant's updates/.test(gm.body) && /the people running this grant/.test(gm.body), gm.body);
+api('confirmSub', { sub: subs().find(r => r[2] === 'eve@example.org')[7] });
+const gp = api('postUpdate', { token: ana, id: gr, text: 'The webinar is recorded.', email: true }).data;
+const gu = mail[mail.length - 1];
+check('a grant\'s update, emailed: "The grant on MCEW"', gp.sent === 1 && /The grant on MCEW: /.test(gu.body) && /this grant's updates/.test(gu.body), gu.body);
+check('a change: deadline Open, the dates gone', api('saveCase', { token: ana, id: gr, title: 'Section 319 grants', deadline: 'open', dates: [] }).ok && grRow()[9] === 'Open' && grRow()[11] === '' &&
+  api('cases', {}).data.grants[0].deadline === 'Open' && api('cases', {}).data.grantDates.length === 0, grRow());
+acct('ana@example.org')[3] = 'Member';
+
 // Closing.
 check('a member can\'t close it', /Only a Caseworker/.test(api('closeCase', { token: ana, id: k1 }).error), null);
 check('closed: off the home page, its page kept, saying Closed; no subscribing, no updates', api('closeCase', { token: sam, id: k1 }).ok && !api('cases', {}).data.cases.some(c => c.id === k1) &&

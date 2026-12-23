@@ -1,12 +1,12 @@
 /* MCEW's public page. Phone first; light and dark. */
 :root { --bg: #f6f7f9; --card: #ffffff; --text: #1f2933; --dim: #5f6b7a; --line: #d9dee5; --accent: #1d4ed8; --err: #b42318;
   --cc: #1d4ed8; --cc-bg: #e0e9ff; --pc: #047857; --pc-bg: #d9f5ea; --boa: #b45309; --boa-bg: #fdecd3; --ev: #6d28d9; --ev-bg: #ede9fe; --today: #fff7d6;
-  --tour-bg: #fef3c7; --tour-text: #422006; --tour-line: #f59e0b; --tour-dim: #92400e; --cs: #0f766e; --cs-bg: #ccfbf1;
+  --tour-bg: #fef3c7; --tour-text: #422006; --tour-line: #f59e0b; --tour-dim: #92400e; --cs: #0f766e; --cs-bg: #ccfbf1; --gr: #be185d; --gr-bg: #fce7f3;
   --warn-bg: #fef2f2; --warn-line: #dc2626; --warn-text: #7f1d1d; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #111418; --card: #1a1f26; --text: #e6e9ee; --dim: #9aa5b4; --line: #2c333d; --accent: #7aa2ff; --err: #ff8a80;
     --cc: #9db8ff; --cc-bg: #1e2a4a; --pc: #6fe0b8; --pc-bg: #133b30; --boa: #f5b467; --boa-bg: #42301a; --ev: #c4b5fd; --ev-bg: #2e1f4f; --today: #2e2a17;
-    --tour-bg: #3a2a0a; --tour-text: #fde68a; --tour-line: #d97706; --tour-dim: #fcd34d; --cs: #5eead4; --cs-bg: #12352f;
+    --tour-bg: #3a2a0a; --tour-text: #fde68a; --tour-line: #d97706; --tour-dim: #fcd34d; --cs: #5eead4; --cs-bg: #12352f; --gr: #f9a8d4; --gr-bg: #4a1d34;
     --warn-bg: #3b1212; --warn-line: #f87171; --warn-text: #fecaca; }
 }
 * { box-sizing: border-box; }
@@ -326,3 +326,14 @@ a.btn { text-decoration: none; display: inline-block; }
 .cs-pick .results .btn.link.on { font-weight: 700; }
 .cs-pick input[type=search] { display: block; width: 100%; margin-top: 6px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .cs-bodies .btn { font-size: 0.82rem; }
+/* Grants (round 2): their tag, the calendar's switches, a grant's facts and dates, and its sheet. */
+.tag.gr, .chip.gr { background: var(--gr-bg); color: var(--gr); }
+.switches .switch { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; opacity: 0.5; }
+.switches .switch.on { opacity: 1; }
+.switches .switch .tag { font-size: 0.7rem; padding: 1px 6px; }
+.grant-facts .when { margin: 4px 0 0; }
+.grant-amount { margin: 2px 0; font-weight: 600; }
+.grant-dates { margin: 4px 0; padding-left: 20px; }
+.cs-date { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) auto; gap: 6px; align-items: center; margin-top: 6px; }
+.cs-date input { margin-top: 0; }
+.cc-group { margin: 10px 0 2px; }
