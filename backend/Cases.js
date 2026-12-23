@@ -25,7 +25,9 @@ var CASE_ACTIONS = {
   confirmSub: confirmSub_,
   unsubscribe: unsubscribe_,
   postUpdate: postUpdate_,
-  sendRest: sendRest_
+  sendRest: sendRest_,
+  editUpdate: editUpdate_,
+  removeUpdate: removeUpdate_
 };
 var CASE_KIND = 'Case', GRANT_KIND = 'Grant';
 var CASE_LIMITS = { titleMax: 120, summaryMax: 1500, updateMax: 3000, dockets: 20, docketMax: 40, nameMax: 40, asksAnHour: 3, saveEvery: 25,
@@ -44,12 +46,15 @@ function managerOf_(req, kind) {
   return a;
 }
 // The Cases tab's headings, written once if a tab made before round 2 lacks the grants' columns at its end.
+// The same for the Case updates tab's Changed and Removed (|C1501).
 var caseHeadDone_ = false;
 function caseHead_() {
   if (caseHeadDone_) return;
   caseHeadDone_ = true;
-  var sh = tab_(community_(), TAB.cases), have = sh.getRange(1, 1, 1, TAB.cases.head.length).getValues()[0];
-  TAB.cases.head.forEach(function (h, i) { if (!String(have[i] || '').trim()) sh.getRange(1, i + 1).setValue(h); });
+  [TAB.cases, TAB.caseUpdates].forEach(function (t) {
+    var sh = tab_(community_(), t), have = sh.getRange(1, 1, 1, t.head.length).getValues()[0];
+    t.head.forEach(function (h, i) { if (!String(have[i] || '').trim()) sh.getRange(1, i + 1).setValue(h); });
+  });
 }
 function caseRow_(id) {
   caseHead_();
@@ -89,8 +94,21 @@ function taggedOf_(c, links, items) {
   });
   return out;
 }
+// Which cases and grants each target is on, by hand (a link not taken off), for the pages that show it (|C1493, |C1495).
+function casesByTarget_() {
+  var rows = {}, out = {};
+  rows_(TAB.cases).forEach(function (c) { rows[String(c['Case ID'])] = c; });
+  rows_(TAB.caseLinks).forEach(function (r) {
+    var c = rows[String(r['Case ID'])], t = String(r.Target || '').trim();
+    if (!c || !t || isTrue_(r.Removed)) return;
+    (out[t] = out[t] || []).push({ id: String(c['Case ID']), title: String(c.Title), kind: kindOf_(c), closed: String(c.State) === 'Closed' });
+  });
+  return out;
+}
+function casesOn_(target) { return casesByTarget_()[target] || []; }
+// A case's updates, newest first, without the ones taken off the page.
 function updatesOf_(id) {
-  return rows_(TAB.caseUpdates).filter(function (u) { return String(u['Case ID']) === String(id); })
+  return rows_(TAB.caseUpdates).filter(function (u) { return String(u['Case ID']) === String(id) && !isTrue_(u.Removed); })
     .sort(function (a, b) { return ms_(b.At) - ms_(a.At) || b._row - a._row; });
 }
 // The home page's lists (Cases we're following, |S10-U3; Grants we're following, |M1911): each one still followed, its latest
@@ -101,6 +119,7 @@ function cases_(req) {
   var me = accountOf_(req.token, false), links = caseLinks_(), items = docket_(), target = String(req.target || '');
   var ups = {};
   rows_(TAB.caseUpdates).forEach(function (u) {
+    if (isTrue_(u.Removed)) return;
     var id = String(u['Case ID']), at = ms_(u.At);
     ups[id] = ups[id] || { n: 0, at: 0 };
     ups[id].n++; if (at > ups[id].at) ups[id].at = at;
@@ -149,10 +168,11 @@ function case_(req) {
         url: 'https://drive.google.com/file/d/' + d['File ID'] + '/view', thumb: 'https://drive.google.com/thumbnail?id=' + d['File ID'] + '&sz=w200' });
     }
   });
-  dated.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
+  // Newest first (|C1492): the next hearing and the latest news on top; a day's items in item order.
+  dated.sort(function (a, b) { return a.date > b.date ? -1 : a.date < b.date ? 1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   files.sort(function (a, b) { return b.at - a.at; });
   var ups = updatesOf_(id).map(function (u) {
-    var o = { id: String(u['Update ID']), text: String(u.Text), at: ms_(u.At) };
+    var o = { id: String(u['Update ID']), text: String(u.Text), at: ms_(u.At), changed: ms_(u.Changed) || 0 };
     if (can) { o.by = names[u.By] || ''; o.emailed = isTrue_(u.Emailed); o.sent = Number(u.Sent) || 0; o.meant = Number(u.Meant) || 0; }
     return o;
   });
@@ -329,7 +349,7 @@ function subscribe_(req) {
       mail_(email, 'You\'re already subscribed: ' + title,
         hi_({ 'First name': first }) + '\n\nYou already get the updates on "' + title + '" from MCEW, Montgomery Civic & Enviro Watch. Nothing has changed.\n\n' +
         'To stop them, tap: ' + caseLink_(mine.Via, 's/stop/' + mine.Token) + '\n\nHelp A Brother Out Foundation');
-      return { sent: true };
+      return { sent: true, from: String(local_().SEND_FROM || '') };
     }
     var row = { 'Subscriber ID': mine ? mine['Subscriber ID'] : 'U' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), 'Case ID': id, Email: email,
       'First name': first, 'Last name': last, 'Zip code': zip ? "'" + zip : '', State: 'Waiting', Token: token, Via: via_, Asked: new Date(), Confirmed: '', Ended: '', 'Last sent': '' };
@@ -338,7 +358,8 @@ function subscribe_(req) {
     mail_(email, 'Confirm: updates on ' + title,
       hi_(row) + '\n\nTap this link to start getting updates on "' + title + '" from MCEW, Montgomery Civic & Enviro Watch:\n' + caseLink_(via_, 's/confirm/' + token) +
       '\n\nIf you didn\'t ask for this, you can ignore this email, and nothing more will come.\n\n' + keptFor_(nounOf_(kindOf_(c))) + '\n\nHelp A Brother Out Foundation');
-    return { sent: true };
+    // The address the email comes from, for the page to name (|C1497): from the site's private settings, not the code.
+    return { sent: true, from: String(local_().SEND_FROM || '') };
   });
 }
 // The confirm link (|Q1154): subscribed from now on. Its token comes as sub (token is a signed-in person's).
@@ -423,4 +444,32 @@ function sendUpdate_(c, u, subs, before) {
   }
   save();
   return { sent: sent, stopped: stopped };
+}
+
+// Change an update's words (|C1501): on the page only, marked with when (an email already sent isn't sent again).
+function updateRow_(req) {
+  var c = caseRow_(req.id), u = rows_(TAB.caseUpdates).filter(function (x) { return String(x['Update ID']) === String(req.update || '') && String(x['Case ID']) === String(c['Case ID']) && !isTrue_(x.Removed); })[0];
+  if (!u) throw new Error('That update isn\'t on the page now.');
+  return { c: c, u: u };
+}
+function editUpdate_(req) {
+  managerOf_(req, kindOf_(caseRow_(req.id)));
+  var text = clean_(req.text, CASE_LIMITS.updateMax);
+  if (!text) throw new Error('Write the update first.');
+  return withLock_(function () {
+    var f = updateRow_(req);
+    caseHead_();
+    set_(TAB.caseUpdates, f.u._row, 'Text', text); set_(TAB.caseUpdates, f.u._row, 'Changed', new Date());
+    return { update: String(f.u['Update ID']), changed: true };
+  });
+}
+// Remove an update from the page; its row stays in the Sheet, marked Removed.
+function removeUpdate_(req) {
+  managerOf_(req, kindOf_(caseRow_(req.id)));
+  return withLock_(function () {
+    var f = updateRow_(req);
+    caseHead_();
+    set_(TAB.caseUpdates, f.u._row, 'Removed', true);
+    return { update: String(f.u['Update ID']), removed: true };
+  });
 }

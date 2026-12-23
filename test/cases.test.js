@@ -55,9 +55,9 @@ check('a Caseworker makes one: kept with its docket numbers in capitals, Followi
 let home = api('cases', {}).data;
 check('the home page\'s list, signed out: the case, with no updates yet', home.cases.length === 1 && home.cases[0].title === 'Newtown waste facility' && home.cases[0].updates === 0 && home.can === false, home);
 let pg = api('case', { id: k1 }).data.case;
-check('its page, signed out: the three items its docket numbers bring, by date (one spaced, one in small letters), and no subscribers',
-  pg.dated.map(d => d.date + ' ' + d.item + (d.auto ? ' auto' : '')).join(' / ') === '2026-12-17 3 auto / 2026-12-17 4 auto / 2027-01-21 2 auto' && !('subscribers' in pg) && pg.state === 'Following', pg.dated);
-check('…each with its meeting, subject and address', pg.dated[0].body === 'Board of Adjustment' && /administrative review/.test(pg.dated[0].subject) && pg.dated[0].address === '1401 North Decatur Street', pg.dated[0]);
+check('its page, signed out: the three items its docket numbers bring, newest first (|C1492; one spaced, one in small letters), and no subscribers',
+  pg.dated.map(d => d.date + ' ' + d.item + (d.auto ? ' auto' : '')).join(' / ') === '2027-01-21 2 auto / 2026-12-17 3 auto / 2026-12-17 4 auto' && !('subscribers' in pg) && pg.state === 'Following', pg.dated);
+check('…each with its meeting, subject and address', pg.dated[1].body === 'Board of Adjustment' && /administrative review/.test(pg.dated[1].subject) && pg.dated[1].address === '1401 North Decatur Street', pg.dated[1]);
 check('an unknown case: "That case isn\'t on MCEW now."', api('case', { id: 'K0000000000' }).error === 'That case isn\'t on MCEW now.', null);
 
 // Tagging by hand, and taking off.
@@ -70,9 +70,10 @@ check('what isn\'t there can\'t go on: an item not on the docket, an event that 
   /can't be put on a case/.test(api('tagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|meeting' }).error) &&
   /can't be put on a case/.test(api('tagCase', { token: sam, id: k1, target: 'nonsense' }).error), null);
 pg = api('case', { id: k1 }).data.case;
-check('on its page now: the Council item and the event, by date with the rest', pg.dated.map(d => d.kind + ' ' + d.date).join(' / ') ===
-  'item 2026-12-01 / item 2026-12-17 / item 2026-12-17 / event 2027-01-05 / item 2027-01-21', pg.dated.map(d => d.kind + ' ' + d.date));
-check('…the Council item with its recorded result, the event with its title', pg.dated[0].outcome === 'Denied' && pg.dated.find(d => d.kind === 'event').title === 'Community meeting on Newtown', pg.dated[0]);
+check('on its page now: the Council item and the event, newest first with the rest', pg.dated.map(d => d.kind + ' ' + d.date).join(' / ') ===
+  'item 2027-01-21 / event 2027-01-05 / item 2026-12-17 / item 2026-12-17 / item 2026-12-01', pg.dated.map(d => d.kind + ' ' + d.date));
+check('…the Council item with its recorded result, the event with its title', pg.dated[4].outcome === 'Denied' && pg.dated.find(d => d.kind === 'event').title === 'Community meeting on Newtown', pg.dated[4]);
+check('the event\'s own page names the case it\'s on (|C1493)', JSON.stringify(api('event', { id: ev }).data.event.cases) === JSON.stringify([{ id: k1, title: 'Newtown waste facility', kind: 'Case', closed: false }]), api('event', { id: ev }).data.event.cases);
 check('Take off an item its docket number brought: it stays off', api('untagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|4' }).ok &&
   !api('case', { id: k1 }).data.case.dated.some(d => d.item === '4'), null);
 check('put back by hand: on again', api('tagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|4' }).ok && api('case', { id: k1 }).data.case.dated.some(d => d.item === '4' && !d.auto), null);
@@ -91,6 +92,7 @@ let out = api('case', { id: k1 }).data.case;
 check('signed out: the document isn\'t shown, but its count is', out.docs.length === 0 && out.docsHidden === 1, out);
 out = api('case', { id: k1, token: ana }).data.case;
 check('a member sees it, with its link', out.docs.length === 1 && out.docs[0].title === 'The site plan' && /drive\.google\.com\/file\/d\//.test(out.docs[0].url) && out.docs[0].public === false, out.docs);
+check('the Library says which cases a document is on (|C1495)', api('docs', { token: ana, place: 'library' }).data.docs.find(x => x.id === d1).cases.map(c => c.title).join() === 'Newtown waste facility', null);
 check('a member can\'t switch it to public', /Only a Caseworker/.test(api('docPublic', { token: ana, id: k1, doc: d1, on: true }).error), null);
 check('a Caseworker switches it to public on this page: signed out, it shows', api('docPublic', { token: sam, id: k1, doc: d1, on: true }).ok &&
   api('case', { id: k1 }).data.case.docs.length === 1 && api('case', { id: k1 }).data.case.docsHidden === 0, api('case', { id: k1 }).data.case);
@@ -103,7 +105,7 @@ check('a first name is needed; a zip code is 5 numbers', /first name/.test(api('
   /5 numbers/.test(api('subscribe', { id: k1, email: 'pat@example.org', first: 'Pat', zip: '3610' }).error) && /email address/.test(api('subscribe', { id: k1, email: 'pat', first: 'Pat' }).error), null);
 const s1 = api('subscribe', { id: k1, email: ' Pat@Example.org ', first: ' Pat ', last: 'Lee', zip: '36104' });
 const cm = mail[mail.length - 1], subs = () => book.sheets.Subscribers.data.slice(1), pat = () => subs().find(r => r[2] === 'pat@example.org');
-check('subscribe: a confirming email to that address, from HABO\'s, and nothing about it in the answer', s1.ok && JSON.stringify(s1).indexOf('example.org') === -1 && mail.length === before + 1 &&
+check('subscribe: a confirming email to that address, from HABO\'s; the answer names HABO\'s address to look for (|C1497) and not theirs', s1.ok && s1.data.from === 'sender@example.org' && JSON.stringify(s1).indexOf('pat@') === -1 && mail.length === before + 1 &&
   cm.to === 'pat@example.org' && /sender@example\.org/.test(cm.from) && cm.subject === 'Confirm: updates on Newtown waste facility', cm);
 const tok = (cm.body.match(/#\/s\/confirm\/([0-9a-f]{32})/) || [])[1];
 check('…its link goes to the site, with the case\'s name and what we do with the data', !!tok && cm.body.indexOf('https://example.org/mcew/#/s/confirm/' + tok) !== -1 && /^Hi Pat,/.test(cm.body) &&
@@ -151,6 +153,15 @@ g.__clock(NOW + 2 * 3600e3);
 const m1 = mail.length;
 const p2 = api('postUpdate', { token: sam, id: k1, text: 'A note for the page only.' }).data;
 check('posted without Email the subscribers: no emails, newest first on the page', p2.meant === 0 && mail.length === m1 && api('case', { id: k1 }).data.case.updates[0].text === 'A note for the page only.', p2);
+// Change and Remove an update (|C1501): the page only.
+const upId = api('case', { id: k1, token: sam }).data.case.updates[0].id, m3 = mail.length;
+check('a member can\'t change or remove an update', /Only a Caseworker/.test(api('editUpdate', { token: ana, id: k1, update: upId, text: 'x' }).error) && /Only a Caseworker/.test(api('removeUpdate', { token: ana, id: k1, update: upId }).error), null);
+const ed = api('editUpdate', { token: sam, id: k1, update: upId, text: 'A note for the page, changed.' });
+const edU = api('case', { id: k1 }).data.case.updates[0];
+check('Change: the new words, marked changed, and no email', ed.ok && edU.text === 'A note for the page, changed.' && edU.changed > 0 && mail.length === m3 && book.sheets['Case updates'].data[0].slice(8).join('|') === 'Changed|Removed', edU);
+check('Remove: off the page, kept in the Sheet as Removed', api('removeUpdate', { token: sam, id: k1, update: upId }).ok && !api('case', { id: k1 }).data.case.updates.some(u => u.id === upId) &&
+  book.sheets['Case updates'].data.find(r => r[0] === upId)[9] === true && api('cases', {}).data.cases[0].updates === 1, null);
+check('a removed update can\'t be changed', /isn't on the page/.test(api('editUpdate', { token: sam, id: k1, update: upId, text: 'x' }).error), null);
 const un = api('unsubscribe', { sub: tok });
 check('Unsubscribe: one tap, and the page learns the case', un.ok && un.data.title === 'Newtown waste facility' && pat()[6] === 'Unsubscribed', un);
 // Gmail stops partway (its daily cap): the update says how many, and Send the rest sends the others.

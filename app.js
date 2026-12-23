@@ -94,11 +94,13 @@
     return fetch(window.MCEW_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(req) })
       .then(function (r) { return r.json(); });
   }
+  var CASE_CHANGES = ['saveCase', 'closeCase', 'tagCase', 'untagCase', 'postUpdate', 'sendRest', 'editUpdate', 'removeUpdate', 'signOut', 'verify'];
   function api(action, body) {
     if (!window.MCEW_API && !preview()) return Promise.reject(Object.assign(new Error('not-connected'), { code: 'not-connected' }));
     var req = Object.assign({ action: action, token: state.token }, body || {});
     return send(req)
       .then(function (j) {
+        if (j.ok && CASE_CHANGES.indexOf(action) !== -1) state.cases = null;   // the calendar asks for the cases again, with the meetings
         if (j.ok) return j.data;
         if (j.code === 'signed-out') signedOut();
         throw Object.assign(new Error(j.error || 'Something went wrong.'), { code: j.code });
@@ -707,9 +709,21 @@
     v.appendChild(cal); v.appendChild(foot); v.appendChild(cs); v.appendChild(list); v.appendChild(gs);
     cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
     var redrawCal = null;
-    var gotCases = api('cases').then(function (d) { drawCases(cs, d); drawGrants(gs, d); return d; }, function () { cs.remove(); gs.remove(); return null; });
-    var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
-    Promise.all([got, gotCases]).then(function (r) {
+    // The meetings and the cases come in one answer, kept for the next time the calendar is drawn, so the cases draw with the
+    // meetings, not after them (your note, Dec 23). Coming back, both draw at once from what's kept, and the cases are asked
+    // for again quietly and put in place when they come.
+    var fresh = !state.meetings || !state.cases;
+    // While the first answer comes, the screen dims with what it's doing (your note, Dec 23), as a press does (|S0-U40).
+    var liftCal = fresh ? cover('Loading the calendar…') : function () {};
+    var got = !fresh ? Promise.resolve([state.meetings, state.cases]) :
+      api('meetings').then(function (d) { liftCal(); state.meetings = d.meetings; state.cases = d.cases || null; return [d.meetings, state.cases]; },
+        function (err) { liftCal(); throw err; });
+    var gotCases = got.then(function (r) {
+      if (r[1]) { drawCases(cs, r[1]); drawGrants(gs, r[1]); } else { cs.remove(); gs.remove(); }
+      if (!fresh) api('cases').then(function (d) { state.cases = d; if (cs.isConnected) { drawCases(cs, d); drawGrants(gs, d); } }, function () {});
+      return r[1];
+    });
+    Promise.all([got.then(function (r) { return r[0]; }), gotCases]).then(function (r) {
       if (!state.month) {
         var t = new Date();
         state.month = new Date(t.getFullYear(), t.getMonth(), 1);
@@ -851,7 +865,9 @@
     var head = el('section', 'card');
     head.appendChild(el('p', 'muted', 'Loading the case…'));
     v.appendChild(head);
+    var liftCase = cover('Loading the case…');
     api('case', { id: id }).then(function (d) {
+      liftCase();
       if (d.me) { state.me = d.me; drawWho(); }
       var c = d.case, grant = c.kind === 'Grant', noun = grant ? 'grant' : 'case', can = canManage(c.kind), open = c.state !== 'Closed', redraw = function () { drawCase(id); };
       head.textContent = '';
@@ -882,17 +898,35 @@
         tools.appendChild(cl);
         head.appendChild(tools);
       }
+      // As the title card scrolls away, a bar with the case's name stays at the top; a tap on it goes back up (|C1501).
+      var bar = el('button', 'casebar'); bar.type = 'button'; bar.id = 'casebar'; bar.hidden = true;
+      bar.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
+      bar.appendChild(el('span', 'casebar-title', c.title));
+      bar.appendChild(el('span', 'casebar-up', '↑'));
+      bar.setAttribute('aria-label', c.title + ': back to the top');
+      bar.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
+      v.insertBefore(bar, v.firstChild);
+      bar.style.top = document.querySelector('.top').offsetHeight + 'px';
+      if (window.IntersectionObserver) new IntersectionObserver(function (es) { bar.hidden = es[0].isIntersecting || !bar.isConnected; }).observe(head.querySelector('h1'));
       if (open) v.appendChild(subscribeBox(c));
       v.appendChild(updatesBox(c, can, open, redraw));
       v.appendChild(onCaseBox(c, can, redraw));
       if (can) v.appendChild(subscribersBox(c));
-    }, function (err) { failed(head, err); });
+    }, function (err) { liftCase(); failed(head, err); });
   }
   // Subscribe to updates on this case (|Q1148): no account needed. Each box says why we ask (|Q1161, your words).
   function subscribeBox(c) {
     var box = spotted(el('section', 'card subscribe'), 'case-subscribe'), noun = c.kind === 'Grant' ? 'grant' : 'case';
-    box.appendChild(el('h2', null, 'Subscribe to updates on this ' + noun));
-    box.appendChild(el('p', 'muted', 'An email each time there\'s news on this ' + noun + '. You don\'t need an MCEW account.'));
+    // Folded until it's wanted (|C1501): one button, which opens the form where it is.
+    var open = button('Subscribe to updates on this ' + noun, 'primary sub-open', function () {
+      open.remove(); inner.hidden = false;
+      var f0 = inner.querySelector('input'); if (f0) f0.focus({ preventScroll: true });
+    });
+    box.appendChild(open);
+    var inner = el('div', 'sub-inner'); inner.hidden = true;
+    inner.appendChild(el('h2', null, 'Subscribe to updates on this ' + noun));
+    inner.appendChild(el('p', 'muted', 'An email each time there\'s news on this ' + noun + '. You don\'t need an MCEW account.'));
+    box.appendChild(inner);
     var form = el('form', 'sub-form'), err = el('p', 'err');
     form.noValidate = true;
     var field = function (label, type, max, why, auto) {
@@ -915,12 +949,19 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       err.textContent = '';
-      act(go, 'Subscribing…', function () { return api('subscribe', { id: c.id, email: email.value, first: first.value, last: last.value, zip: zip.value }); }).then(function () {
-        form.remove();
-        box.appendChild(el('p', 'sub-done', 'Check your email: tap the link in it to confirm, and you\'re subscribed.'));
+      act(go, 'Subscribing…', function () { return api('subscribe', { id: c.id, email: email.value, first: first.value, last: last.value, zip: zip.value }); }).then(function (d) {
+        // The message takes the form's place in the same box, and the screen doesn't jump (|C1497): the box keeps its top where
+        // it was, and the message is brought into view gently.
+        var top = box.getBoundingClientRect().top;
+        inner.textContent = '';
+        var done = el('p', 'sub-done', 'Check your email' + (d && d.from ? ': look for one from ' + d.from + ',' : ',') + ' and tap the link in it to confirm. Then you\'re subscribed.');
+        inner.appendChild(done);
+        window.scrollBy(0, box.getBoundingClientRect().top - top);
+        var r = done.getBoundingClientRect(), bar = $('casebar') ? $('casebar').offsetHeight : 0, head = document.querySelector('.top').offsetHeight;
+        if (r.top < head + bar || r.bottom > innerHeight) done.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }, function (x) { err.textContent = x.message; });
     });
-    box.appendChild(form);
+    inner.appendChild(form);
     return box;
   }
   // Its updates, newest first. A Caseworker writes one here, with Email the subscribers ticked and how many it reaches.
@@ -948,9 +989,28 @@
       var r = el('div', 'update');
       r.appendChild(el('p', 'when', stamp(u.at)));
       r.appendChild(el('p', 'note', u.text));
+      if (u.changed) r.appendChild(el('p', 'muted', 'Changed ' + stamp(u.changed)));
       if (can) {
         var said = u.emailed ? 'Emailed to ' + u.sent + ' of ' + u.meant + (u.by ? ' · posted by ' + u.by : '') : 'Not emailed' + (u.by ? ' · posted by ' + u.by : '');
         r.appendChild(el('p', 'muted', said));
+        // Change and Remove (|C1501): on the page only; an email already sent isn't sent again.
+        var ua = el('div', 'c-acts');
+        ua.appendChild(button('Change', 'small link', function () {
+          var ed = el('div', 'composer'), ta2 = el('textarea'), sv = button('Save', 'small primary', function () {
+            act(sv, 'Saving…', function () { return api('editUpdate', { id: c.id, update: u.id, text: ta2.value }); }, 'Changed on the page' + (u.emailed ? ': the email already sent stays as it was.' : '.')).then(redraw, function () {});
+          });
+          ta2.rows = 4; ta2.maxLength = 3000; ta2.value = u.text; ta2.setAttribute('aria-label', 'The update');
+          ed.appendChild(ta2);
+          var er = el('div', 'row'); er.appendChild(sv); er.appendChild(button('Cancel', 'small', redraw)); ed.appendChild(er);
+          if (u.emailed) ed.appendChild(el('p', 'hint', 'This changes the page only. The email already sent stays as it was.'));
+          ua.replaceWith(ed); ta2.focus({ preventScroll: true });
+        }));
+        var rmU = button('Remove', 'small link', function () {
+          if (!confirm('Remove this update from the page?' + (u.emailed ? ' The email already sent stays sent.' : ''))) return;
+          act(rmU, 'Removing…', function () { return api('removeUpdate', { id: c.id, update: u.id }); }, 'Removed from the page.').then(redraw, function () {});
+        });
+        ua.appendChild(rmU);
+        r.appendChild(ua);
         if (i === 0 && u.emailed && u.sent < u.meant) {
           var rest = button('Send the rest', 'small', function () {
             act(rest, 'Sending…', function () { return api('sendRest', { id: c.id }); }, function (d) { return d.stopped || 'Sent: ' + d.sent + ' of ' + d.meant + '.'; }).then(redraw, function () {});
@@ -1596,10 +1656,21 @@
       if (e.place) c.appendChild(el('p', 'muted', e.place));
       if (e.note) c.appendChild(el('p', 'note', e.note));
       if (e.link) { var l = el('a', 'src', 'More about it'); l.href = e.link; l.target = '_blank'; l.rel = 'noopener'; c.appendChild(l); }
+      // The cases and grants it's on (|C1493), each a link; then the button says Add to another.
+      var on = e.cases || [];
+      if (on.length) {
+        var oc = el('p', 'on-cases');
+        oc.appendChild(document.createTextNode('Part of '));
+        on.forEach(function (x, i) {
+          if (i) oc.appendChild(document.createTextNode(i === on.length - 1 ? ' and ' : ', '));
+          var a = el('a', null, (x.kind === 'Grant' ? 'the grant ' : 'the case ') + x.title); a.href = '#/c/' + x.id; oc.appendChild(a);
+        });
+        c.appendChild(oc);
+      }
       if (isAdmin() || canCase() || canGrant()) {
         var row = el('div', 'row');
         if (isAdmin()) row.appendChild(button('Change', 'small', function () { openEntry(e); }));
-        if (canCase() || canGrant()) row.appendChild(button(addLabel(), 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
+        if (canCase() || canGrant()) row.appendChild(button(on.length ? addLabel().replace(/^Add to a /, 'Add to another ').replace(' or grant', ' or grant') : addLabel(), 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
         c.appendChild(row);
       }
       if (focus) { state.open[e.key] = true; state.focus = focus; }
@@ -2223,7 +2294,11 @@
     head.appendChild(el('h1', null, 'Documents'));
     v.appendChild(head);
     if (!state.token) { head.appendChild(el('p', 'muted', 'Sign in to see the documents.')); return; }
-    head.appendChild(el('p', 'muted', 'Shared by members, each shown with the agenda items and watersheds it belongs to.'));
+    head.appendChild(el('p', 'muted', 'Shared by members, each shown with the agenda items, watersheds and cases it belongs to.'));
+    // Add a document, at the top (|C1495).
+    var addRow = el('div', 'row');
+    addRow.appendChild(button('Add a document', 'small primary', function () { openDocSheet({ mode: 'share', places: ['library'] }, function () { drawLibrary(); }); }));
+    head.appendChild(addRow);
     if (state.me && state.me.admin) {   // the real role: an admin can look at the site as a member does
       var sw = el('div', 'row'), vb = button(asMember ? 'Admin view' : 'View as a member', 'small toggle' + (asMember ? ' on' : ''), function () { setAsMember(!asMember); });
       vb.setAttribute('aria-pressed', asMember ? 'true' : 'false');
@@ -2271,26 +2346,38 @@
       }
       var all = el('section', 'card');
       all.appendChild(el('h2', null, 'All documents'));
-      // Search, sort and a watershed filter (your Dec 9 ask), all on the phone: nothing more is fetched.
+      // Search, sort and a filter (your Dec 9 ask), all on the phone: nothing more is fetched. The filter lists every place a
+      // document is in use (|C1495): each case and grant, each watershed, each agenda item, and the Library itself.
       var tools = el('div', 'lib-tools'), q = el('input'), sort = el('select'), shed = el('select'), count = el('p', 'muted lib-count'), list = el('div');
-      q.type = 'search'; q.placeholder = 'Search titles, notes and places'; q.setAttribute('aria-label', 'Search the documents');
+      q.type = 'search'; q.placeholder = 'Search titles, notes, places and cases'; q.setAttribute('aria-label', 'Search the documents');
       [['new', 'Newest first'], ['old', 'Oldest first'], ['az', 'A to Z']].forEach(function (o) { var op = el('option', null, o[1]); op.value = o[0]; sort.appendChild(op); });
       sort.setAttribute('aria-label', 'Sort');
-      var all0 = el('option', null, 'All watersheds'); all0.value = ''; shed.appendChild(all0);
-      var codes = {};
-      shown.forEach(function (x) { x.places.forEach(function (p) { if (/^shed:/.test(p)) codes[p.slice(5)] = true; }); });
-      Object.keys(codes).sort(function (a, b) { return (docMeta.sheds[a] || '') < (docMeta.sheds[b] || '') ? -1 : 1; }).forEach(function (c) {
-        var op = el('option', null, docMeta.sheds[c] || c); op.value = c; shed.appendChild(op);
+      var all0 = el('option', null, 'Everywhere'); all0.value = ''; shed.appendChild(all0);
+      var inUse = { cases: {}, shed: {}, item: {}, library: false };
+      shown.forEach(function (x) {
+        (x.cases || []).forEach(function (c) { inUse.cases[c.id] = c; });
+        x.places.forEach(function (p) { if (p === 'library') inUse.library = true; else if (/^shed:/.test(p)) inUse.shed[p] = true; else if (/^item:/.test(p)) inUse.item[p] = true; });
       });
-      shed.setAttribute('aria-label', 'Watershed');
+      var group = function (label, opts) {
+        if (!opts.length) return;
+        var g = document.createElement('optgroup'); g.label = label;
+        opts.forEach(function (o) { var op = el('option', null, o[1]); op.value = o[0]; g.appendChild(op); });
+        shed.appendChild(g);
+      };
+      if (inUse.library) group('The Library', [['library', 'The Library']]);
+      group('Cases and grants', Object.keys(inUse.cases).map(function (id) { var c = inUse.cases[id]; return ['case:' + id, (c.kind === 'Grant' ? 'Grant: ' : 'Case: ') + c.title]; })
+        .sort(function (a, b) { return a[1] < b[1] ? -1 : 1; }));
+      group('Watersheds', Object.keys(inUse.shed).map(function (p) { return [p, placeLabel(p)]; }).sort(function (a, b) { return a[1] < b[1] ? -1 : 1; }));
+      group('Agenda items', Object.keys(inUse.item).sort().reverse().map(function (p) { return [p, placeLabel(p)]; }));
+      shed.setAttribute('aria-label', 'Where it shows');
       tools.appendChild(q); tools.appendChild(sort); tools.appendChild(shed);
       all.appendChild(tools); all.appendChild(count); all.appendChild(list);
       var redrawList = function () {
-        var words = q.value.trim().toLowerCase(), code = shed.value, how = sort.value;
+        var words = q.value.trim().toLowerCase(), where = shed.value, how = sort.value;
         var hits = shown.filter(function (x) {
-          if (code && x.places.indexOf('shed:' + code) === -1) return false;
+          if (where && (/^case:/.test(where) ? !(x.cases || []).some(function (c) { return 'case:' + c.id === where; }) : x.places.indexOf(where) === -1)) return false;
           if (!words) return true;
-          return [x.title, x.note, x.name, x.by].concat(x.places.map(placeLabel)).join(' ').toLowerCase().indexOf(words) !== -1;
+          return [x.title, x.note, x.name, x.by].concat(x.places.map(placeLabel), (x.cases || []).map(function (c) { return c.title; })).join(' ').toLowerCase().indexOf(words) !== -1;
         }).sort(function (a, b) { return how === 'az' ? a.title.localeCompare(b.title) : how === 'old' ? a.at - b.at : b.at - a.at; });
         list.textContent = '';
         count.textContent = !shown.length ? 'None yet.' : hits.length === shown.length ? shown.length + ' document' + (shown.length === 1 ? '' : 's') + '.' :
@@ -2299,9 +2386,6 @@
       };
       q.addEventListener('input', redrawList); sort.addEventListener('change', redrawList); shed.addEventListener('change', redrawList);
       redrawList();
-      var row = el('div', 'row');
-      row.appendChild(button('Add a document', 'small', function () { openDocSheet({ mode: 'share', places: ['library'] }, redraw); }));
-      all.appendChild(row);
       body.appendChild(all);
     }, function (err) { failed(body, err); });
   }
@@ -2309,6 +2393,9 @@
   function libRow(x, redraw) {
     var r = docRow(x, redraw), chips = el('div', 'chips');
     x.places.forEach(function (p) { chips.appendChild(el('span', 'place', placeLabel(p))); });
+    (x.cases || []).forEach(function (c) {   // the cases and grants it's on (|C1495), each a link
+      var a = el('a', 'place on-case-chip', (c.kind === 'Grant' ? 'Grant: ' : 'Case: ') + c.title); a.href = '#/c/' + c.id; chips.appendChild(a);
+    });
     var meta = r.querySelector('.doc-meta');
     meta.parentNode.insertBefore(chips, meta.nextSibling);
     return r;

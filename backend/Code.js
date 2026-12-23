@@ -64,7 +64,8 @@ var TAB = {
   // A Grant (round 2) adds its Deadline (a date, or Open), its Amount or award range, and its important Dates, a line each.
   cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated', 'Deadline', 'Amount', 'Dates'] },
   // A case's updates, newest last. Emailed: whether it went to the subscribers; Sent of Meant: how many it reached.
-  caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant'] },
+  // Changed: when its words were last changed (on the page only); Removed: taken off the page, kept here (|C1501).
+  caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant', 'Changed', 'Removed'] },
   // What's tagged to a case: item:<an agenda item's key>, ev:<an event's id> or doc:<a document's id>. Public: a document
   // anyone may open from that case's page. Removed: taken off (for an item that its docket number brought, kept off).
   caseLinks: { name: 'Case links', head: ['Case ID', 'Target', 'Public', 'Removed', 'By', 'At'] },
@@ -205,7 +206,7 @@ function preview_() {
 function apiRun(json) { return JSON.stringify(handle_(String(json || '{}'), 'Preview')); }
 
 var ACTIONS = {
-  meetings: meetings_,
+  meetings: calendar_,
   meeting: meeting_,
   thread: thread_,
   askCode: askCode_,
@@ -531,7 +532,9 @@ function adminOf_(req, what) {
 function event_(req) {
   var e = itemByKey_('ev|' + String(req.id || '')), me = accountOf_(req.token, false);
   var comments = rows_(TAB.comments).filter(function (c) { return c.Item === e.key && !isHidden_(c); }).length;
-  return { event: Object.assign(eventOut_(e), { comments: comments, reactions: tally_(rows_(TAB.reactions), 'i:' + e.key, me) }), me: meOut_(me) };
+  // The cases and grants it's on (|C1493), each a link on its page.
+  return { event: Object.assign(eventOut_(e), { comments: comments, reactions: tally_(rows_(TAB.reactions), 'i:' + e.key, me),
+    cases: typeof casesOn_ === 'function' ? casesOn_('ev:' + e.id) : [] }), me: meOut_(me) };
 }
 // An admin adds an entry, or changes one (with its id). A City meeting has one entry a day.
 function saveEvent_(req) {
@@ -707,6 +710,13 @@ function signOut_(req) {
 
 // Every meeting of the three bodies: its day, its body, how many items and comments; and the calendar's
 // entries (|S9-P16): a City meeting's time and note, a meeting whose agenda isn't in yet, and other events.
+// The home page's one request (|S10-P4, your note of Dec 23): the meetings, and the cases and grants we're following, together,
+// so the page draws them at once.
+function calendar_(req) {
+  var out = meetings_();
+  if (typeof cases_ === 'function') out.cases = cases_(req || {});
+  return out;
+}
 function meetings_() {
   var items = docket_(), comments = rows_(TAB.comments), byItem = {};
   comments.forEach(function (c) { if (!isHidden_(c)) byItem[c.Item] = (byItem[c.Item] || 0) + 1; });
@@ -1214,6 +1224,8 @@ function docs_(req) {
     else if (shed && ps.indexOf(shed) !== -1) out.push(docOut_(d, me, names, SHEDS[shed.slice(5)].n));
   });
   out.sort(function (a, b) { return b.at - a.at; });
+  // The cases and grants each is on (|C1495): the Library filters by them too.
+  if (typeof casesByTarget_ === 'function') { var on = casesByTarget_(); out.forEach(function (x) { x.cases = on['doc:' + x.id] || []; }); }
   var res = { docs: out, place: place, shed: shed ? { code: shed.slice(5), name: SHEDS[shed.slice(5)].n } : null };
   if (admin && place === 'all') res.strays = strays_();
   return res;

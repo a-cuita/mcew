@@ -588,7 +588,10 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.fill('.lib-tools input', '');
     await pg.selectOption('.lib-tools select >> nth=0', 'az');
     check('…sorted A to Z', (await pg.$$eval('.lib-tools + .lib-count + div .doc-title', ts => ts.map(t => t.textContent))).join(' | ') === 'Galbraith Mill Watershed Management Plan | The truck route', null);
-    await pg.selectOption('.lib-tools select >> nth=1', '031502010310');
+    check('…the filter lists the places in use: the Library, each watershed and each agenda item, under their names (|C1495)',
+      (await pg.$$eval('.lib-tools select >> nth=1', () => null).catch(() => null), true) && (await pg.$$eval('.lib-tools select:nth-of-type(2) optgroup', gs => gs.map(g => g.label).join('|'))).split('|').every(l => ['The Library', 'Cases and grants', 'Watersheds', 'Agenda items'].includes(l)) &&
+      (await pg.$eval('.lib-tools select:nth-of-type(2) option', o => o.textContent)) === 'Everywhere', await pg.$$eval('.lib-tools select:nth-of-type(2) optgroup', gs => gs.map(g => g.label)));
+    await pg.selectOption('.lib-tools select >> nth=1', 'shed:031502010310');
     check('…filtered to Caney Branch-Catoma Creek: the truck route alone', (await pg.$$eval('.lib-tools + .lib-count + div .doc-title', ts => ts.map(t => t.textContent))).join(' | ') === 'The truck route', null);
     await shot(pg, '15-library-admin');
     // View as a member (your Dec 9 note): the admin's buttons gone, until switched back.
@@ -1137,9 +1140,16 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     if (ev1) {
       await pg.goto(SITE + '#/e/' + ev1[0]); await pg.waitForSelector('.item h1');
       check('an event\'s page, for a Caseworker: Add to a case', !!(await pg.$('.item .btn >> text=Add to a case')), null);
+      await pg.click('.item .btn >> text=Add to a case'); await pg.waitForSelector('#casechooser:not([hidden]) .cc-row');
+      await pg.click('#casechooser .cc-row .btn >> text=Add'); await pg.waitForFunction(() => /Take off/.test(document.querySelector('#casechooser .cc-row').textContent));
+      await pg.click('#casechooser .x');
+      await pg.reload(); await pg.waitForSelector('.item .on-cases');
+      check('…on it now, its page says "Part of the case" with a link, and the button says Add to another case (|C1493)', (await pg.textContent('.item .on-cases')) === 'Part of the case Newtown waste facility' &&
+        (await pg.getAttribute('.item .on-cases a', 'href')) === '#/c/' + kid && !!(await pg.$('.item .btn >> text=Add to another case')), await pg.textContent('.item .on-cases'));
     } else check('an event\'s page, for a Caseworker: Add to a case (no event to try)', false, null);
     await pg.goto(SITE + '#/documents'); await pg.waitForSelector('.doc');
     check('a document in the Library, for a Caseworker: Add to a case', !!(await pg.$('.doc .btn >> text=Add to a case')), null);
+    check('the Library: Add a document at the top, in its first card (|C1495)', !!(await pg.$('#view > .card:first-of-type .btn >> text=Add a document')), null);
     await pg.click('.doc .btn >> text=Add to a case');
     await pg.waitForSelector('#casechooser:not([hidden]) .cc-row');
     await pg.click('#casechooser .cc-row .btn >> text=Add');
@@ -1156,13 +1166,19 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#doc-cancel');
     // The case now: the item put on by hand, by date with the others, and the document.
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.on-case .doc');
-    check('the case\'s page: the Council item first by date, then the two, and the document under Documents',
-      (await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent).join('|'))) === 'Tue, Dec 1 · Item 7 · RZ-2026-015|Thu, Dec 17 · Item 3 · BD-2026-070|Thu, Dec 17 · Item 4 · BD-2026-071' &&
-      /Public on this page: off/.test(await pg.textContent('.on-case .doc')), null);
+    check('the case\'s page: newest first (|C1492): the event in January, the two Board items, then the Council item, and the document under Documents',
+      (await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent).join('|'))) === 'Community meeting on Newtown|Thu, Dec 17 · Item 3 · BD-2026-070|Thu, Dec 17 · Item 4 · BD-2026-071|Tue, Dec 1 · Item 7 · RZ-2026-015' &&
+      /Public on this page: off/.test(await pg.textContent('.on-case .doc')), await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent)));
     check('the case\'s page: no page errors so far', errs.length === 0, errs);
     await ctx.close();
     // Signed out: the case on the home page, its page, the document kept for members, and Subscribe.
+    slow = 800;
     ({ pg, ctx, errs } = await open(b, true));
+    await pg.waitForSelector('.working-veil:not([hidden])');
+    const calVeil = await pg.textContent('.working-veil');
+    await pg.waitForSelector('.grid .chip'); slow = 0;
+    check('a first visit: "Loading the calendar…" while it waits; then the calendar and the cases at once (your note, Dec 23)', calVeil === 'Loading the calendar…' &&
+      !!(await pg.$('[data-guide="cases"]:not([hidden]) .mrow')), calVeil);
     await pg.goto(SITE + '#/'); await pg.waitForSelector('[data-guide="cases"]:not([hidden]) .mrow');
     check('signed out, the home page: Cases we\'re following, the case with "No updates yet", and no New case', /^CASE Newtown waste facility No updates yet$/.test((await pg.$eval('[data-guide="cases"] .mrow', e => e.innerText)).replace(/\s+/g, ' ').trim()) &&
       !(await pg.$('[data-guide="new-case"]')), await pg.textContent('[data-guide="cases"]'));
@@ -1171,6 +1187,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('…its page: no Change, no box to post, no Take off, no subscribers; the document is for members, with Sign in', !(await pg.$('#view .btn >> text=Change')) && !(await pg.$('[data-guide="case-post"]')) &&
       !/Take off/.test(await pg.textContent('.on-case')) && !(await pg.$('.subscribers')) && /1 document on this case for members\. Sign in to see it/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));
     const subMail = g.__mail.length;
+    g.LOCAL.SEND_FROM = 'sender@example.org';
+    check('Subscribe is folded to one button (|C1501), its form hidden', (await pg.textContent('.sub-open')) === 'Subscribe to updates on this case' && await pg.isHidden('.sub-form'), null);
+    await pg.click('.sub-open');
     await pg.fill('.sub-form input[type=email]', 'pat@example.org');
     await pg.click('.sub-form .btn.primary');
     await pg.waitForSelector('.sub-form .err:not(:empty)');
@@ -1180,8 +1199,11 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('.working-veil:not([hidden])');
     const subVeil = await pg.textContent('.working-veil');
     await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
-    await pg.waitForSelector('.sub-done');
-    check('Subscribe dims the screen with "Subscribing…", then says to check your email', subVeil === 'Subscribing…' && (await pg.textContent('.sub-done')) === 'Check your email: tap the link in it to confirm, and you\'re subscribed.', subVeil);
+    await pg.waitForSelector('.sub-done'); await pg.waitForTimeout(600);
+    const doneBox = await pg.$eval('.sub-done', e => { const r = e.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; });
+    check('Subscribe dims the screen with "Subscribing…", then says to look for an email from HABO\'s address (|C1497)', subVeil === 'Subscribing…' &&
+      (await pg.textContent('.sub-done')) === 'Check your email: look for one from sender@example.org, and tap the link in it to confirm. Then you\'re subscribed.', subVeil);
+    check('…and the message is in view, not off the screen (|C1497)', doneBox[0] >= 0 && doneBox[1] <= doneBox[2], doneBox);
     const cmail = g.__mail[g.__mail.length - 1], ctok = (cmail.body.match(/#\/s\/confirm\/([0-9a-f]{32})/) || [])[1];
     check('…and the confirming email went to that address, linking back to the site', g.__mail.length === subMail + 1 && cmail.to === 'pat@example.org' && !!ctok && cmail.body.indexOf(SITE + '#/s/confirm/' + ctok) !== -1, cmail.body);
     await pg.goto(SITE + '#/s/confirm/' + ctok); await pg.waitForSelector('#view h1');
@@ -1207,6 +1229,28 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const umail = g.__mail[g.__mail.length - 1];
     check('…and the email to Pat: the update, the case\'s link, why, and Unsubscribe', g.__mail.length === upMail + 1 && umail.to === 'pat@example.org' && umail.subject === 'Newtown waste facility: an update' &&
       umail.body.indexOf(SITE + '#/c/' + kid) !== -1 && /Unsubscribe, with one tap: /.test(umail.body) && umail.body.indexOf('#/s/stop/' + ctok) !== -1, umail.body);
+    // Change an update on the page (|C1501): the email already sent stays.
+    await pg.click('.update .btn >> text=Change');
+    check('Change: its words in a box, saying the email already sent stays as it was', /The email already sent stays as it was/.test(await pg.textContent('.update')), null);
+    await pg.fill('.update textarea', '121 Disposal withdrew its application before the Board of Adjustment on Dec 17.');
+    const mailB4 = g.__mail.length;
+    await pg.click('.update .btn >> text=Save');
+    await pg.waitForFunction(() => /Changed /.test(document.querySelector('.update').textContent));
+    check('…saved: the new words, "Changed" with its time, and no email', /on Dec 17\./.test(await pg.textContent('.update .note')) && g.__mail.length === mailB4, await pg.textContent('.update'));
+    await pg.fill('[data-guide="case-post"] textarea', 'A test to remove.');
+    await pg.uncheck('[data-guide="case-post"] input[type=checkbox]');
+    await pg.click('[data-guide="case-post"] .btn.primary'); await pg.waitForFunction(() => document.querySelectorAll('.update').length === 2);
+    pg.once('dialog', d => d.accept());
+    await pg.click('.update >> nth=0 >> .btn >> text=Remove');
+    await pg.waitForFunction(() => document.querySelectorAll('.update').length === 1);
+    check('Remove: off the page; the first update stays', /121 Disposal/.test(await pg.textContent('.update')), null);
+    // The bar with the case's name, as the title card scrolls away (|C1501).
+    check('the title bar is hidden at the top of the page', await pg.isHidden('#casebar'), null);
+    await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
+    check('…scrolled down: the bar shows the case\'s name, under the site\'s header', /Newtown waste facility/.test(await pg.textContent('#casebar')) &&
+      (await pg.$eval('#casebar', e => Math.round(e.getBoundingClientRect().top))) === (await pg.$eval('.top', e => Math.round(e.offsetHeight))), null);
+    await pg.click('#casebar'); await pg.waitForFunction(() => scrollY === 0);
+    check('…a tap on it goes back to the top', (await pg.evaluate(() => scrollY)) === 0, null);
     await pg.click('.on-case .doc .toggle');
     await pg.waitForFunction(() => /Public on this page: on/.test(document.querySelector('.on-case .doc').textContent));
     check('Public on this page: on', (await pg.getAttribute('.on-case .doc .toggle', 'aria-pressed')) === 'true', null);
@@ -1323,8 +1367,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     // In the preview, a case's emails link back to the preview (?go=, |S10-P4), and that link opens the page there.
     cbook.Cases.data.find(r => r[0] === kid)[5] = 'Following';   // reopened, in the Sheet
     ({ pg, ctx, errs } = await open(b, false, { preview: true, go: 'c/' + kid }));
-    await pg.waitForSelector('.sub-form');
+    await pg.waitForSelector('.sub-open');
     check('the preview opened at ?go=c/…: the case\'s page', (await pg.textContent('#view h1')) === 'Newtown waste facility', await pg.evaluate(() => location.hash));
+    await pg.click('.sub-open');
     await pg.fill('.sub-form input[type=email]', 'bo@example.org'); await pg.fill('.sub-form input[autocomplete=given-name]', 'Bo');
     await pg.click('.sub-form .btn.primary'); await pg.waitForSelector('.sub-done');
     const pmail = g.__mail[g.__mail.length - 1], ptok = (pmail.body.match(/go=s%2Fconfirm%2F([0-9a-f]{32})/) || [])[1];

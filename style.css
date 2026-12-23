@@ -337,3 +337,10 @@ a.btn { text-decoration: none; display: inline-block; }
 .cs-date { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) auto; gap: 6px; align-items: center; margin-top: 6px; }
 .cs-date input { margin-top: 0; }
 .cc-group { margin: 10px 0 2px; }
+/* A case's page (|C1501): Subscribe folded to a button; the bar with its name as the title card scrolls away. */
+.sub-open { width: 100%; }
+.casebar { position: sticky; z-index: 4; display: flex; align-items: center; gap: 8px; width: 100%; margin: -6px 0 10px; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--card); color: var(--text); font: inherit; font-weight: 700; text-align: left; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); }
+.casebar-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.casebar-up { color: var(--dim); }
+.on-cases { margin: 6px 0; overflow-wrap: anywhere; }
