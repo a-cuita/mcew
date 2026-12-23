@@ -1250,7 +1250,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const pmail = g.__mail[g.__mail.length - 1], ptok = (pmail.body.match(/go=s%2Fconfirm%2F([0-9a-f]{32})/) || [])[1];
     check('…Subscribe there: its confirming email links back to the preview', pmail.to === 'bo@example.org' && !!ptok && pmail.body.indexOf(PV + '&go=s%2Fconfirm%2F' + ptok) !== -1, pmail.body);
     await ctx.close();
-    ({ pg, ctx, errs } = await open(b, false, { preview: true, go: 's/confirm/' + ptok }));
+    ({ pg, ctx, errs } = await open(b, false, { preview: true, go: 's%2Fconfirm%2F' + ptok }));   // as if it came still encoded
     await pg.waitForSelector('#view h1');
     check('…and that link, in the preview: "You\'re subscribed"', (await pg.textContent('#view h1')) === 'You\'re subscribed', await pg.textContent('#view'));
     check('the preview\'s links: no page errors', errs.length === 0, errs);

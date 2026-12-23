@@ -2482,8 +2482,9 @@
   window.addEventListener('hashchange', route);
   // The preview opened from an email's link (?go=…, |S10-P4): the dev link's address is outside the page, so ask for it.
   if (preview() && google.script.url && google.script.url.getLocation) google.script.url.getLocation(function (loc) {
-    var go = loc && loc.parameter && loc.parameter.go;
-    if (go && /^(c\/K[0-9a-f]{10}|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
+    var go = String(loc && loc.parameter && loc.parameter.go || '');
+    if (/%2F/i.test(go)) { try { go = decodeURIComponent(go); } catch (e) { go = ''; } }   // whether or not it comes still encoded
+    if (/^(c\/K[0-9a-f]{10}|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
   });
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
