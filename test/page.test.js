@@ -1077,6 +1077,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('[data-guide="new-case"]');
     await pg.waitForSelector('#casesheet:not([hidden])');
     await pg.waitForFunction(() => /^The newest/.test(document.querySelector('#casesheet .cs-count').textContent));
+    check('New case asks for what\'s at stake, where, and what\'s next (|C1507)', (await pg.getAttribute('#casesheet .cs-summary', 'placeholder')) === 'What\'s at stake, where, and what\'s next.', null);
     const browse = await pg.$$eval('#casesheet .cs-results .btn', bs => bs.map(x => x.textContent));
     check('New case: Title, a few lines, and Its agenda items to pick, not docket numbers to know (your words, Dec 23): none yet, the agenda newest first, and what a pick brings',
       (await pg.textContent('#casesheet .cs-head')) === 'New case' && (await pg.textContent('#casesheet .cs-chosen')) === 'None yet.' && browse.length === 9 &&
@@ -1142,6 +1143,10 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.keyboard.press('Escape');
     await pg.goto(SITE + '#/m/2026-12-17/board-of-adjustment'); await pg.waitForSelector('#item-2026-12-17-Board-of-Adjustment-3 .case-chips');
     check('an item its docket number brought names the case too', (await pg.textContent('#item-2026-12-17-Board-of-Adjustment-3 .case-chips')) === 'CASE Newtown waste facility', null);
+    await pg.click('#item-2026-12-17-Board-of-Adjustment-3 .item-top .more');
+    await pg.click('#item-2026-12-17-Board-of-Adjustment-3 [data-guide="menu-case"]'); await pg.waitForSelector('#casechooser:not([hidden]) .cc-row');
+    check('…its chooser says it\'s "On it by its docket number" (|C1507)', /✓ Newtown waste facilityOn it by its docket number/.test(await pg.textContent('#casechooser .cc-row')), await pg.textContent('#casechooser .cc-row'));
+    await pg.click('#casechooser .x');
     // On an event's page, and on a document in the Library.
     let ev1 = cbook.Events.data.find(r => r[1] === 'Event');
     if (!ev1) { ev1 = ['E1a2b3c4d5e', 'Event', "'2027-01-05", "'17:00", 'Community meeting on Newtown', 'Example Church', '', '', '', new Date(NOW), new Date(NOW)]; cbook.Events.data.push(ev1); }
@@ -1196,7 +1201,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '23-home-cases');
     await pg.click('[data-guide="cases"] .mrow'); await pg.waitForSelector('.on-case');
     check('…its page: no Change, no box to post, no Take off, no subscribers; the document is for members, with Sign in', !(await pg.$('#view .btn >> text=Change')) && !(await pg.$('[data-guide="case-post"]')) &&
-      !/Take off/.test(await pg.textContent('.on-case')) && !(await pg.$('.subscribers')) && /1 document on this case for members\. Sign in to see it/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));
+      !/Take off/.test(await pg.textContent('.on-case')) && !(await pg.$('.subscribers')) && /2 documents on this case for members\. Sign in to see them/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));   // the one added, and one from its Council item (|C1507)
     const subMail = g.__mail.length;
     g.LOCAL.SEND_FROM = 'sender@example.org';
     check('Subscribe is folded to one button (|C1501), its form hidden', (await pg.textContent('.sub-open')) === 'Subscribe to updates on this case' && await pg.isHidden('.sub-form'), null);
@@ -1272,6 +1277,14 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       (await pg.getAttribute('.update .formatted a', 'href')) === 'https://example.org/agenda', await pg.innerHTML('.update .formatted'));
     pg.once('dialog', d => d.accept());
     await pg.click('.update >> nth=0 >> .btn >> text=Remove'); await pg.waitForFunction(() => document.querySelectorAll('.update').length === 1);
+    // A follow-up under the update (|Q1171).
+    await pg.click('.update .c-acts .btn >> text=Follow up');
+    await pg.fill('.follow-composer textarea', 'The Board meets on it again on Jan 21.');
+    await pg.uncheck('.follow-composer input[type=checkbox]');
+    await pg.click('.follow-composer .btn.primary'); await pg.waitForSelector('.update .follow-up');
+    check('Follow up: under its update, "Follow-up" with its time, and its words', /^Follow-up · /.test(await pg.textContent('.follow-up .when')) && /meets on it again on Jan 21/.test(await pg.textContent('.follow-up .formatted')) &&
+      (await pg.$$('.updates > .update')).length === 1, await pg.textContent('.updates'));
+    check('…its documents: the one from its Council item, marked with it, a link (|C1507)', /From its agenda item, CC Tue, Dec 1 · Item 7/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));
     // The bar with the case's name, as the title card scrolls away (|C1501).
     check('the title bar is hidden at the top of the page', await pg.isHidden('#casebar'), null);
     await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');

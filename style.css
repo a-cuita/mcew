@@ -358,3 +358,7 @@ a.btn { text-decoration: none; display: inline-block; }
 .fmt-bar .fmt { min-width: 34px; font-weight: 700; }
 .fmt-bar .fmt[aria-label="Italic"] { font-style: italic; }
 .fmt-bar .hint { margin-left: 4px; color: var(--dim); }
+/* Follow-ups under an update (|Q1171), and the chooser's "On it by its docket number" (|C1507). */
+.update .follow-up { margin: 8px 0 0 12px; padding: 6px 0 2px 12px; border-left: 3px solid var(--line); border-top: 0; }
+.follow-composer { margin-top: 8px; }
+.cc-auto { display: block; font-size: 0.82rem; }

@@ -1075,39 +1075,62 @@
       box.appendChild(comp);
     }
     if (!c.updates.length) box.appendChild(el('p', 'muted', 'No updates yet.'));
-    c.updates.forEach(function (u, i) {
-      var r = el('div', 'update');
-      r.appendChild(el('p', 'when', stamp(u.at)));
+    // The newest of all, update or follow-up: the one Send the rest is for.
+    var newest = null;
+    c.updates.forEach(function (u) { [u].concat(u.followUps || []).forEach(function (x) { if (!newest || x.at > newest.at) newest = x; }); });
+    var n = c.subscribers ? c.subscribers.subscribed : 0;
+    var one = function (u, follow) {
+      var r = el('div', follow ? 'update follow-up' : 'update');
+      r.appendChild(el('p', 'when', (follow ? 'Follow-up · ' : '') + stamp(u.at)));
       r.appendChild(formatted(u.text));
       if (u.changed) r.appendChild(el('p', 'muted', 'Changed ' + stamp(u.changed)));
-      if (can) {
-        var said = u.emailed ? 'Emailed to ' + u.sent + ' of ' + u.meant + (u.by ? ' · posted by ' + u.by : '') : 'Not emailed' + (u.by ? ' · posted by ' + u.by : '');
-        r.appendChild(el('p', 'muted', said));
-        // Change and Remove (|C1501): on the page only; an email already sent isn't sent again.
-        var ua = el('div', 'c-acts');
-        ua.appendChild(button('Change', 'small link', function () {
-          var ed = el('div', 'composer'), ta2 = el('textarea'), sv = button('Save', 'small primary', function () {
-            act(sv, 'Saving…', function () { return api('editUpdate', { id: c.id, update: u.id, text: ta2.value }); }, 'Changed on the page' + (u.emailed ? ': the email already sent stays as it was.' : '.')).then(redraw, function () {});
-          });
-          ta2.rows = 4; ta2.maxLength = 3000; ta2.value = u.text; ta2.setAttribute('aria-label', 'The update');
-          ed.appendChild(formatBar(ta2)); ed.appendChild(ta2);
-          var er = el('div', 'row'); er.appendChild(sv); er.appendChild(button('Cancel', 'small', redraw)); ed.appendChild(er);
-          if (u.emailed) ed.appendChild(el('p', 'hint', 'This changes the page only. The email already sent stays as it was.'));
-          ua.replaceWith(ed); ta2.focus({ preventScroll: true });
-        }));
-        var rmU = button('Remove', 'small link', function () {
-          if (!confirm('Remove this update from the page?' + (u.emailed ? ' The email already sent stays sent.' : ''))) return;
-          act(rmU, 'Removing…', function () { return api('removeUpdate', { id: c.id, update: u.id }); }, 'Removed from the page.').then(redraw, function () {});
+      if (!can) return r;
+      var said = u.emailed ? 'Emailed to ' + u.sent + ' of ' + u.meant + (u.by ? ' · posted by ' + u.by : '') : 'Not emailed' + (u.by ? ' · posted by ' + u.by : '');
+      r.appendChild(el('p', 'muted', said));
+      // Change and Remove (|C1501): on the page only; an email already sent isn't sent again.
+      var ua = el('div', 'c-acts');
+      ua.appendChild(button('Change', 'small link', function () {
+        var ed = el('div', 'composer'), ta2 = el('textarea'), sv = button('Save', 'small primary', function () {
+          act(sv, 'Saving…', function () { return api('editUpdate', { id: c.id, update: u.id, text: ta2.value }); }, 'Changed on the page' + (u.emailed ? ': the email already sent stays as it was.' : '.')).then(redraw, function () {});
         });
-        ua.appendChild(rmU);
-        r.appendChild(ua);
-        if (i === 0 && u.emailed && u.sent < u.meant) {
-          var rest = button('Send the rest', 'small', function () {
-            act(rest, 'Sending…', function () { return api('sendRest', { id: c.id }); }, function (d) { return d.stopped || 'Sent: ' + d.sent + ' of ' + d.meant + '.'; }).then(redraw, function () {});
-          });
-          var rr = el('div', 'row'); rr.appendChild(rest); r.appendChild(rr);
-        }
+        ta2.rows = 4; ta2.maxLength = 3000; ta2.value = u.text; ta2.setAttribute('aria-label', 'The update');
+        ed.appendChild(formatBar(ta2)); ed.appendChild(ta2);
+        var er = el('div', 'row'); er.appendChild(sv); er.appendChild(button('Cancel', 'small', redraw)); ed.appendChild(er);
+        if (u.emailed) ed.appendChild(el('p', 'hint', 'This changes the page only. The email already sent stays as it was.'));
+        ua.replaceWith(ed); ta2.focus({ preventScroll: true });
+      }));
+      var rmU = button('Remove', 'small link', function () {
+        if (!confirm('Remove this ' + (follow ? 'follow-up' : 'update') + ' from the page?' + (!follow && u.followUps && u.followUps.length ? ' Its follow-ups go with it.' : '') + (u.emailed ? ' The email already sent stays sent.' : ''))) return;
+        act(rmU, 'Removing…', function () { return api('removeUpdate', { id: c.id, update: u.id }); }, 'Removed from the page.').then(redraw, function () {});
+      });
+      ua.appendChild(rmU);
+      // A follow-up (|Q1171 (a)): under its update, for everyone, emailed like any update.
+      if (!follow && open) ua.appendChild(button('Follow up', 'small link', function () {
+        var fc = el('div', 'composer follow-composer'), ta3 = el('textarea');
+        ta3.rows = 3; ta3.maxLength = 3000; ta3.placeholder = 'What\'s happened since'; ta3.setAttribute('aria-label', 'The follow-up');
+        var lab3 = el('label', 'check'), tick3 = el('input'); tick3.type = 'checkbox'; tick3.checked = true;
+        lab3.appendChild(tick3); lab3.appendChild(document.createTextNode(' Email the subscribers (' + n + ')'));
+        var pf = button('Post the follow-up', 'small primary', function () {
+          act(pf, 'Posting…', function () { return api('postUpdate', { id: c.id, parent: u.id, text: ta3.value, email: tick3.checked }); }, function (d) {
+            return d.stopped || (d.meant ? 'Posted, and emailed to ' + d.sent + ' of ' + d.meant + '.' : 'Posted.');
+          }).then(redraw, function () {});
+        });
+        fc.appendChild(formatBar(ta3)); fc.appendChild(ta3); fc.appendChild(lab3);
+        var fr = el('div', 'row'); fr.appendChild(pf); fr.appendChild(button('Cancel', 'small', redraw)); fc.appendChild(fr);
+        ua.replaceWith(fc); ta3.focus({ preventScroll: true });
+      }));
+      r.appendChild(ua);
+      if (newest && u.id === newest.id && u.emailed && u.sent < u.meant) {
+        var rest = button('Send the rest', 'small', function () {
+          act(rest, 'Sending…', function () { return api('sendRest', { id: c.id }); }, function (d) { return d.stopped || 'Sent: ' + d.sent + ' of ' + d.meant + '.'; }).then(redraw, function () {});
+        });
+        var rr = el('div', 'row'); rr.appendChild(rest); r.appendChild(rr);
       }
+      return r;
+    };
+    c.updates.forEach(function (u) {
+      var r = one(u, false);
+      (u.followUps || []).forEach(function (f) { r.appendChild(one(f, true)); });
       box.appendChild(r);
     });
     return box;
@@ -1156,8 +1179,15 @@
       var t = el('a', 'doc-title', x.title); t.href = x.url; t.target = '_blank'; t.rel = 'noopener';
       body.appendChild(t);
       body.appendChild(el('p', 'muted doc-meta', [kindOf(x.name), sizeOf(x.size), 'shared by ' + x.by].join(' · ')));
+      // On it by itself, from one of its agenda items (|C1507): marked with the item, a link to it; members only.
+      if (x.fromItem) {
+        var fi = el('p', 'doc-via'), fb = BODIES[x.fromItem.body], fa = el('a', null, (fb ? fb.abbr : x.fromItem.body) + ' ' + shortDay(x.fromItem.date) + ' · Item ' + x.fromItem.item);
+        fa.href = itemHref({ date: x.fromItem.date, body: x.fromItem.body, key: x.fromItem.key });
+        fi.appendChild(document.createTextNode('From its agenda item, ')); fi.appendChild(fa);
+        body.appendChild(fi);
+      }
       if (x.note) body.appendChild(el('p', 'doc-note', x.note));
-      if (can) {
+      if (can && x.target) {
         var acts = el('div', 'c-acts');
         // Public on this page (|Q1155): anyone opening the case sees it; elsewhere, members only, as always.
         var pub = button(x.public ? 'Public on this page: on' : 'Public on this page: off', 'small toggle' + (x.public ? ' on' : ''), function () {
@@ -1251,7 +1281,9 @@
         if (!gp[1].length) list.appendChild(el('p', 'muted', gp[2]));
         gp[1].forEach(function (c) {
           var r = el('div', 'cc-row');
-          r.appendChild(el('span', 'cc-title', (c.on ? '✓ ' : '') + c.title));
+          var ct = el('span', 'cc-title', (c.on ? '✓ ' : '') + c.title);
+          if (c.auto) ct.appendChild(el('span', 'muted cc-auto', 'On it by its docket number'));   // no second copy (|C1507)
+          r.appendChild(ct);
           var b = button(c.on ? 'Take off' : 'Add', 'small' + (c.on ? '' : ' primary'), function () {
             act(b, c.on ? 'Taking off…' : 'Adding…', function () { return api(c.on ? 'untagCase' : 'tagCase', { id: c.id, target: target }); }, c.on ? 'Taken off ' + c.title + '.' : 'Added to ' + c.title + '.').then(draw, function () {});
           });
@@ -1342,6 +1374,8 @@
     caseSheet.querySelector('.cs-head').textContent = c ? 'Change the ' + (grant ? 'grant' : 'case') : grant ? 'New grant' : 'New case';
     caseSheet.querySelector('.cs-title').value = c ? c.title : '';
     caseSheet.querySelector('.cs-summary').value = c ? c.summary : '';
+    // What the few lines should say (|C1507).
+    caseSheet.querySelector('.cs-summary').placeholder = grant ? 'What it funds, who can apply, and what\'s next.' : 'What\'s at stake, where, and what\'s next.';
     caseSheet.querySelector('.cs-grant').hidden = !grant;
     var dlIn = caseSheet.querySelector('.cs-deadline'), opIn = caseSheet.querySelector('.cs-open');
     opIn.checked = !!(c && c.deadline === 'Open'); dlIn.disabled = opIn.checked; dlIn.value = c && /^\d/.test(c.deadline || '') ? c.deadline : '';

@@ -66,7 +66,8 @@ var TAB = {
   cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated', 'Deadline', 'Amount', 'Dates', 'People'] },
   // A case's updates, newest last. Emailed: whether it went to the subscribers; Sent of Meant: how many it reached.
   // Changed: when its words were last changed (on the page only); Removed: taken off the page, kept here (|C1501).
-  caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant', 'Changed', 'Removed'] },
+  // Parent: for a follow-up (|Q1171 (a)), the update it follows.
+  caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant', 'Changed', 'Removed', 'Parent'] },
   // What's tagged to a case: item:<an agenda item's key>, ev:<an event's id> or doc:<a document's id>. Public: a document
   // anyone may open from that case's page. Removed: taken off (for an item that its docket number brought, kept off).
   caseLinks: { name: 'Case links', head: ['Case ID', 'Target', 'Public', 'Removed', 'By', 'At'] },

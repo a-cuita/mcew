@@ -138,7 +138,7 @@ function cases_(req) {
   rows_(TAB.cases).filter(function (c) { return String(c.State) !== 'Closed'; }).forEach(function (c) {
     var id = String(c['Case ID']), u = ups[id] || { n: 0, at: 0 }, kind = kindOf_(c);
     var o = { id: id, title: String(c.Title), updates: u.n, latest: u.at || ms_(c.Created) };
-    if (target && me && canRun_(me, c)) o.on = !!taggedOf_(c, links, items)[target];
+    if (target && me && canRun_(me, c)) { var tg = taggedOf_(c, links, items)[target]; o.on = !!tg; if (tg && tg.auto) o.auto = true; }
     if (kind === GRANT_KIND) {
       o.deadline = deadlineOf_(c.Deadline); o.amount = String(c.Amount || '');
       if (/^\d/.test(o.deadline)) out.grantDates.push({ id: id, title: o.title, date: o.deadline, what: 'Deadline' });
@@ -180,10 +180,30 @@ function case_(req) {
   });
   // Newest first (|C1492): the next hearing and the latest news on top; a day's items in item order.
   dated.sort(function (a, b) { return a.date > b.date ? -1 : a.date < b.date ? 1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
+  // The documents of its agenda items, on it by themselves, marked with their item (your |C1507, |Q1172 (a)); members only.
+  var have = {}; files.forEach(function (x) { have[x.id] = true; });
+  dated.filter(function (x) { return x.kind === 'item'; }).forEach(function (x) {
+    Object.keys(docs).forEach(function (did) {
+      var d = docs[did];
+      if (have[did] || placesOf_(d.Places).indexOf('item:' + x.key) === -1) return;
+      have[did] = true;
+      if (!me) { hidden++; return; }
+      files.push({ target: '', kind: 'doc', id: did, title: String(d.Title), note: String(d.Note || ''), name: String(d['File name']), type: String(d.Type),
+        size: Number(d.Size) || 0, by: names[d.By] || 'Someone', at: ms_(d.At), public: false, fromItem: { body: x.body, date: x.date, item: x.item, key: x.key },
+        url: 'https://drive.google.com/file/d/' + d['File ID'] + '/view', thumb: 'https://drive.google.com/thumbnail?id=' + d['File ID'] + '&sz=w200' });
+    });
+  });
   files.sort(function (a, b) { return b.at - a.at; });
-  var ups = updatesOf_(id).map(function (u) {
+  // Its updates, newest first, each with its follow-ups under it, oldest first (|Q1171 (a)).
+  var upOut = function (u) {
     var o = { id: String(u['Update ID']), text: String(u.Text), at: ms_(u.At), changed: ms_(u.Changed) || 0 };
     if (can) { o.by = names[u.By] || ''; o.emailed = isTrue_(u.Emailed); o.sent = Number(u.Sent) || 0; o.meant = Number(u.Meant) || 0; }
+    return o;
+  };
+  var all = updatesOf_(id), tops = all.filter(function (u) { return !String(u.Parent || ''); });
+  var ups = tops.map(function (u) {
+    var o = upOut(u);
+    o.followUps = all.filter(function (f) { return String(f.Parent || '') === o.id; }).reverse().map(upOut);
     return o;
   });
   var out = { id: id, kind: kind, title: String(c.Title), summary: String(c.Summary || ''), dockets: docketsOf_(c.Dockets), state: String(c.State) === 'Closed' ? 'Closed' : 'Following',
@@ -295,6 +315,8 @@ function tagCase_(req) {
   var a = runnerOf_(req, caseRow_(req.id)), t = caseTarget_(req.target);
   return withLock_(function () {
     var c = caseRow_(req.id), id = String(c['Case ID']), had = linkRow_(id, t);
+    // An item its docket number brings is on it already (|C1507): no second copy by hand.
+    if (!had && /^item:/.test(t) && taggedOf_(c, caseLinks_(), docket_())[t]) return { id: id, target: t, on: true, auto: true };
     if (had) { set_(TAB.caseLinks, had.row, 'Removed', ''); set_(TAB.caseLinks, had.row, 'By', a['Account ID']); set_(TAB.caseLinks, had.row, 'At', new Date()); }
     else append_(TAB.caseLinks, { 'Case ID': id, Target: t, Public: '', Removed: '', By: a['Account ID'], At: new Date() });
     return { id: id, target: t, on: true };
@@ -408,14 +430,18 @@ function unsubscribe_(req) {
 
 // A Caseworker posts an update; with Email the subscribers ticked, each subscriber gets it (|Q1151 (a)).
 function postUpdate_(req) {
-  var a = runnerOf_(req, caseRow_(req.id)), text = clean_(req.text, CASE_LIMITS.updateMax);
-  if (!text) throw new Error('Write the update first.');
+  var a = runnerOf_(req, caseRow_(req.id)), text = clean_(req.text, CASE_LIMITS.updateMax), parent = String(req.parent || '');
+  if (!text) throw new Error(parent ? 'Write the follow-up first.' : 'Write the update first.');
   var made = withLock_(function () {
     var c = caseRow_(req.id), id = String(c['Case ID']);
     if (String(c.State) === 'Closed') throw new Error('This ' + nounOf_(kindOf_(c)) + ' is closed. Reopen it to post an update.');
+    // A follow-up (|Q1171 (a)): under an update of this case still on the page, and not under another follow-up.
+    var p = parent ? rows_(TAB.caseUpdates).filter(function (x) { return String(x['Update ID']) === parent && String(x['Case ID']) === id && !isTrue_(x.Removed); })[0] : null;
+    if (parent && (!p || String(p.Parent || ''))) throw new Error('That update isn\'t on the page now.');
+    caseHead_();
     var subs = req.email ? rows_(TAB.subscribers).filter(function (s) { return String(s['Case ID']) === id && s.State === 'Subscribed'; }) : [];
     var u = { 'Update ID': 'N' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), 'Case ID': id, Text: text, By: a['Account ID'], At: new Date(),
-      Emailed: !!req.email, Sent: 0, Meant: subs.length };
+      Emailed: !!req.email, Sent: 0, Meant: subs.length, Parent: parent, _parentText: p ? String(p.Text) : '' };
     append_(TAB.caseUpdates, u);
     set_(TAB.cases, c._row, 'Updated', new Date());
     return { c: c, u: u, subs: subs };
@@ -452,10 +478,11 @@ function sendUpdate_(c, u, subs, before) {
     try {
       var why = 'You\'re getting this because you subscribed to updates on "' + title + '" on MCEW, Montgomery Civic & Enviro Watch. ' + keptFor_(noun);
       var link = caseLink_(s.Via, 'c/' + id), stop = caseLink_(s.Via, 's/stop/' + s.Token);
-      mail_(String(s.Email), title + ': an update',
-        hi_(s) + '\n\n' + plainOf_(String(u.Text)) + '\n\nThe ' + noun + ' on MCEW: ' + link + '\n\n--\n' + why + '\n\nUnsubscribe, with one tap: ' + stop + '\n\nHelp A Brother Out Foundation',
+      var lead = String(u.Parent || '') ? 'A follow-up to: "' + firstWords_(u._parentText || parentText_(u.Parent)) + '"\n\n' : '';
+      mail_(String(s.Email), title + (lead ? ': a follow-up' : ': an update'),
+        hi_(s) + '\n\n' + lead + plainOf_(String(u.Text)) + '\n\nThe ' + noun + ' on MCEW: ' + link + '\n\n--\n' + why + '\n\nUnsubscribe, with one tap: ' + stop + '\n\nHelp A Brother Out Foundation',
         '<div style="font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2933;max-width:600px">' +
-        '<p>' + esc_(hi_(s)) + '</p>' + htmlOf_(String(u.Text)) + '<p><a href="' + esc_(link) + '">The ' + noun + ' on MCEW</a></p>' +
+        '<p>' + esc_(hi_(s)) + '</p>' + (lead ? '<p style="color:#5f6b7a"><i>' + esc_(lead.trim()) + '</i></p>' : '') + htmlOf_(String(u.Text)) + '<p><a href="' + esc_(link) + '">The ' + noun + ' on MCEW</a></p>' +
         '<hr style="border:0;border-top:1px solid #d9dee5"><p style="font-size:13px;color:#5f6b7a">' + esc_(why) + '</p>' +
         '<p style="font-size:13px"><a href="' + esc_(stop) + '">Unsubscribe, with one tap</a></p><p style="font-size:13px;color:#5f6b7a">Help A Brother Out Foundation</p></div>');
     } catch (err) {
@@ -554,3 +581,7 @@ function casesForItems_() {
   });
   return out;
 }
+
+// A follow-up's email names the update it follows by its first words.
+function parentText_(id) { var p = rows_(TAB.caseUpdates).filter(function (x) { return String(x['Update ID']) === String(id); })[0]; return p ? String(p.Text) : ''; }
+function firstWords_(t) { var s = plainOf_(String(t)).replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57).replace(/\s+\S*$/, '') + '…' : s; }

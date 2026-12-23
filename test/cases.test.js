@@ -169,7 +169,7 @@ const upId = api('case', { id: k1, token: sam }).data.case.updates[0].id, m3 = m
 check('a member can\'t change or remove an update', /Only a Caseworker/.test(api('editUpdate', { token: ana, id: k1, update: upId, text: 'x' }).error) && /Only a Caseworker/.test(api('removeUpdate', { token: ana, id: k1, update: upId }).error), null);
 const ed = api('editUpdate', { token: sam, id: k1, update: upId, text: 'A note for the page, changed.' });
 const edU = api('case', { id: k1 }).data.case.updates[0];
-check('Change: the new words, marked changed, and no email', ed.ok && edU.text === 'A note for the page, changed.' && edU.changed > 0 && mail.length === m3 && book.sheets['Case updates'].data[0].slice(8).join('|') === 'Changed|Removed', edU);
+check('Change: the new words, marked changed, and no email', ed.ok && edU.text === 'A note for the page, changed.' && edU.changed > 0 && mail.length === m3 && book.sheets['Case updates'].data[0].slice(8).join('|') === 'Changed|Removed|Parent', edU);
 check('Remove: off the page, kept in the Sheet as Removed', api('removeUpdate', { token: sam, id: k1, update: upId }).ok && !api('case', { id: k1 }).data.case.updates.some(u => u.id === upId) &&
   book.sheets['Case updates'].data.find(r => r[0] === upId)[9] === true && api('cases', {}).data.cases[0].updates === 1, null);
 check('a removed update can\'t be changed', /isn't on the page/.test(api('editUpdate', { token: sam, id: k1, update: upId, text: 'x' }).error), null);
@@ -249,6 +249,32 @@ check('the calendar\'s answer: the meetings, and the cases and grants with them'
 const boa = api('meeting', { body: 'Board of Adjustment', date: '2026-12-17' }).data.items;
 check('a meeting\'s item names its cases, by docket number or by hand', boa.find(i => i.item === '3').cases.map(c => c.title).join() === 'Newtown waste facility' &&
   api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.item === '7').cases.some(c => c.id === k1), boa.map(i => i.cases));
+
+// Follow-ups (|Q1171 (a)): under an update, for everyone, emailed like any update.
+const topU = api('postUpdate', { token: sam, id: k1, text: 'The Board of Adjustment meets on the case in January.' }).data.update, f1 = mail.length;
+const fu = api('postUpdate', { token: sam, id: k1, parent: topU, text: 'It is the **21st**, at 5 PM.', email: true }).data;
+const fuMail = mail.slice(f1);
+let fuPage = api('case', { id: k1 }).data.case;
+check('a follow-up: under its update, not an update of its own', fuPage.updates[0].id === topU && fuPage.updates[0].followUps.length === 1 && fuPage.updates[0].followUps[0].text === 'It is the **21st**, at 5 PM.' &&
+  !fuPage.updates.some(u => u.id === fu.update), fuPage.updates.map(u => u.id));
+check('…emailed: "a follow-up", naming the update it follows', fuMail.length >= 1 && fuMail.every(m => m.subject === 'Newtown waste facility: a follow-up') &&
+  /A follow-up to: "The Board of Adjustment meets on the case in January\."/.test(fuMail[0].body) && /It is the 21st, at 5 PM\./.test(fuMail[0].body), fuMail[0] && fuMail[0].body);
+api('postUpdate', { token: sam, id: k1, parent: topU, text: 'Second follow-up.' });
+check('…follow-ups in order, oldest first', api('case', { id: k1 }).data.case.updates[0].followUps.map(f => f.text).join('|') === 'It is the **21st**, at 5 PM.|Second follow-up.', null);
+check('no follow-up to a follow-up, nor to an update that isn\'t there', /isn't on the page/.test(api('postUpdate', { token: sam, id: k1, parent: fu.update, text: 'x' }).error) &&
+  /isn't on the page/.test(api('postUpdate', { token: sam, id: k1, parent: 'N0000000000', text: 'x' }).error), null);
+api('removeUpdate', { token: sam, id: k1, update: topU });
+check('removing an update takes its follow-ups off with it', !api('case', { id: k1 }).data.case.updates.some(u => u.id === topU) &&
+  !api('case', { id: k1 }).data.case.updates.some(u => u.followUps.some(f => f.id === fu.update)), null);
+// The documents of a case's items, on it by themselves (|C1507, |Q1172 (a)); Add to a case says an item is on it by its docket number.
+const d3 = api('uploadDoc', { token: A, places: ['item:2026-12-17|Board of Adjustment|3'], name: 'Cleanup plan.pdf', type: 'application/pdf', title: 'The cleanup plan', data: B64('%PDF c') }).data.doc.id;
+let dpg = api('case', { id: k1, token: ana }).data.case;
+check('a document on one of its agenda items shows on the case, marked with the item, members only', dpg.docs.some(x => x.id === d3 && x.fromItem && x.fromItem.body === 'Board of Adjustment' && x.fromItem.item === '3' && !x.target) &&
+  api('case', { id: k1 }).data.case.docsHidden >= 1 && !api('case', { id: k1 }).data.case.docs.some(x => x.id === d3), dpg.docs.map(x => x.title + ':' + JSON.stringify(x.fromItem || '')));
+const ch3 = api('cases', { token: sam, target: 'item:2026-12-17|Board of Adjustment|3' }).data.cases.find(c => c.id === k1);
+check('the chooser: an item its docket number brings is on it, marked auto', ch3.on === true && ch3.auto === true, ch3);
+const linksB4 = book.sheets['Case links'].data.length, tg3 = api('tagCase', { token: sam, id: k1, target: 'item:2026-12-17|Board of Adjustment|3' }).data;
+check('…Add for it makes no second copy by hand', tg3.auto === true && book.sheets['Case links'].data.length === linksB4, tg3);
 
 // Who runs a case (|C1505, |Q1166 (a)): an admin, or those put on it; whoever makes one is on it.
 check('Sam made the case, so Sam runs it', caseRow()[12] === acct('sam@example.org')[0] && api('case', { id: k1, token: sam }).data.can === true &&
