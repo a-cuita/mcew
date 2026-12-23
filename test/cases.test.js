@@ -170,12 +170,22 @@ const restTo = mail.slice(m2).map(m => m.to);
 check('Send the rest: the other 2, nobody twice', r1.sent === 3 && r1.meant === 3 && r1.stopped === '' && restTo.length === 3 && new Set(restTo).size === 3, [r1, restTo]);
 check('…then nothing is left to send', /Every email of the newest update has gone/.test(api('sendRest', { token: sam, id: k1 }).error), null);
 
+// Picking agenda items in New case (your words, Dec 23): one with no docket number is put on the case as it is.
+g.__tracker('TRK', [H, row({ 'Meeting Body': 'City Council', 'Meeting Date': '2026-12-01', 'Item #': 9, 'Case / Docket ID': '', 'Subject / Request Summary': 'A resolution with no docket number.' })]);
+book.sheets.Agenda.data.push(['City Council', "'2026-12-01", 9, '', '', '', '', '', 'A resolution with no docket number.', '', '', '', '2026-12-01|City Council|9', '', '']);
+g.CacheService.getScriptCache().remove('docket');
+const k2 = api('saveCase', { token: sam, title: 'Storm drains', dockets: 'RZ-2026-015', items: ['2026-12-01|City Council|9'] }).data.id;
+const k2page = api('case', { id: k2 }).data.case;
+check('a case made with a picked item that has no docket number: on it by hand, beside the one its docket number brings', k2page.dated.map(d => d.item + (d.auto ? ' auto' : ' by hand')).join(' / ') === '7 auto / 9 by hand', k2page.dated);
+check('a picked item that isn\'t on the docket: refused', /isn't on the docket/.test(api('saveCase', { token: sam, title: 'X', items: ['2026-12-01|City Council|99'] }).error), null);
+check('the agenda to pick from carries each item\'s address', api('items', { token: sam }).data.items.some(i => i.address === '1401 North Decatur Street'), null);
+
 // Closing.
 check('a member can\'t close it', /Only a Caseworker/.test(api('closeCase', { token: ana, id: k1 }).error), null);
-check('closed: off the home page, its page kept, saying Closed; no subscribing, no updates', api('closeCase', { token: sam, id: k1 }).ok && api('cases', {}).data.cases.length === 0 &&
+check('closed: off the home page, its page kept, saying Closed; no subscribing, no updates', api('closeCase', { token: sam, id: k1 }).ok && !api('cases', {}).data.cases.some(c => c.id === k1) &&
   api('case', { id: k1 }).data.case.state === 'Closed' && /closed/.test(api('subscribe', { id: k1, email: 'ed@example.org', first: 'Ed' }).error) &&
   /closed/.test(api('postUpdate', { token: sam, id: k1, text: 'x' }).error), null);
-check('Reopen: back on the home page', api('closeCase', { token: sam, id: k1, closed: false }).ok && api('cases', {}).data.cases.length === 1, null);
+check('Reopen: back on the home page', api('closeCase', { token: sam, id: k1, closed: false }).ok && api('cases', {}).data.cases.some(c => c.id === k1), null);
 check('a change: its title and docket numbers', api('saveCase', { token: sam, id: k1, title: 'Newtown waste facility, 1401 N Decatur', summary: 'x', dockets: 'BD-2026-070' }).ok &&
   caseRow()[2] === 'Newtown waste facility, 1401 N Decatur' && !api('case', { id: k1 }).data.case.dated.some(d => d.item === '4' && d.auto), caseRow());
 

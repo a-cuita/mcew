@@ -1071,11 +1071,32 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       /No cases yet\. Press New case to start one\./.test(await pg.textContent('[data-guide="cases"]')) && !!(await pg.$('[data-guide="new-case"]')), csOrder);
     await pg.click('[data-guide="new-case"]');
     await pg.waitForSelector('#casesheet:not([hidden])');
-    check('New case: Title, a few lines, Docket numbers, and what docket numbers do', (await pg.textContent('#casesheet .cs-head')) === 'New case' &&
-      /An agenda item with one of them shows on the case by itself\./.test(await pg.textContent('#casesheet')), null);
+    await pg.waitForFunction(() => /^The newest/.test(document.querySelector('#casesheet .cs-count').textContent));
+    const browse = await pg.$$eval('#casesheet .cs-results .btn', bs => bs.map(x => x.textContent));
+    check('New case: Title, a few lines, and Its agenda items to pick, not docket numbers to know (your words, Dec 23): none yet, the agenda newest first, and what a pick brings',
+      (await pg.textContent('#casesheet .cs-head')) === 'New case' && (await pg.textContent('#casesheet .cs-chosen')) === 'None yet.' && browse.length === 9 &&
+      /^CC Wed, Jan 6 · Item 1: Resolution approving/.test(browse[0]) && /^BOA Thu, Dec 17 · Item 3 · BD-2026-070: An administrative review/.test(browse[3]) && /^CC Tue, Dec 1 · Item A1/.test(browse[8]) &&
+      /The newest 9\. Search to find older ones\./.test(await pg.textContent('#casesheet .cs-count')) &&
+      /An item's docket number comes with it: later agenda items with the same number show on the case by themselves\./.test(await pg.textContent('#casesheet')), browse);
+    await pg.click('#casesheet .cs-bodies .btn >> text=Planning Commission');
+    check('…narrowed to a body: the Planning Commission\'s one item', (await pg.$$eval('#casesheet .cs-results .btn', bs => bs.map(x => x.textContent).join('|'))) === 'PC Thu, Dec 10 · Item 1 · DP-2026-037: A warehouse.' &&
+      (await pg.getAttribute('#casesheet .cs-bodies .btn.on', 'data-body')) === 'Planning Commission', null);
+    await pg.click('#casesheet .cs-bodies .btn >> text=All');
+    await pg.fill('#casesheet .cs-q', 'decatur');
+    check('…searched by words: "decatur" finds the two items at 1401 North Decatur Street', (await pg.$$('#casesheet .cs-results .btn')).length === 2 && /^2 matches\./.test(await pg.textContent('#casesheet .cs-count')), null);
+    await pg.click('#casesheet .cs-results .btn >> nth=0'); await pg.click('#casesheet .cs-results .btn >> nth=1');
+    check('…tapped: ✓ on each, and their docket numbers chosen, with the address', (await pg.$$eval('#casesheet .cs-results .btn', bs => bs.every(x => x.textContent.startsWith('✓ ')))) &&
+      (await pg.$$eval('#casesheet .cs-chosen .place', ps => ps.map(x => x.firstChild.textContent.trim()).join('|'))) === 'BD-2026-070 · 1401 North Decatur Street|BD-2026-071 · 1401 North Decatur Street', null);
+    await pg.fill('#casesheet .cs-q', 'BD-2027-001');
+    check('…a docket number on no agenda yet: offered to add as it is', (await pg.textContent('#casesheet .cs-results')) === 'Add BD-2027-001 as a docket number', await pg.textContent('#casesheet .cs-results'));
+    await pg.click('#casesheet .cs-results .btn');
+    check('…added', (await pg.$$('#casesheet .cs-chosen .place')).length === 3 && (await pg.inputValue('#casesheet .cs-q')) === '', null);
+    await pg.click('#casesheet .cs-chosen .place >> nth=2 >> .btn');
+    check('…× takes one off', (await pg.$$('#casesheet .cs-chosen .place')).length === 2, null);
+    check('on a phone, New case doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '19-new-case');
     await pg.fill('#casesheet .cs-title', 'Newtown waste facility');
     await pg.fill('#casesheet .cs-summary', 'The zoning case for a waste facility at 1401 N Decatur St.');
-    await pg.fill('#casesheet .cs-dockets', 'BD-2026-070, bd-2026-071');
     slow = 800; await pg.click('#casesheet .btn.primary');
     await pg.waitForSelector('.working-veil:not([hidden])');
     const csVeil = await pg.textContent('.working-veil');

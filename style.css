@@ -321,3 +321,8 @@ a.btn { text-decoration: none; display: inline-block; }
 .cc-title { overflow-wrap: anywhere; min-width: 0; }
 /* Said plainly and loudly on every Add a document (|Q1160). */
 .warn { background: var(--warn-bg); color: var(--warn-text); border: 2px solid var(--warn-line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 0.95rem; }
+/* New case: the agenda to pick from (your words, Dec 23). */
+.cs-pick .results { max-height: 16em; }
+.cs-pick .results .btn.link.on { font-weight: 700; }
+.cs-pick input[type=search] { display: block; width: 100%; margin-top: 6px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.cs-bodies .btn { font-size: 0.82rem; }

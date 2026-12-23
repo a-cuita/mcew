@@ -1031,21 +1031,40 @@
     };
     draw();
   }
-  // New case, or Change: a title, a few lines, its docket numbers.
-  var caseSheet = null;
+  // New case, or Change: a title, a few lines, and its agenda items. The Caseworker browses or searches the agenda and picks
+  // items, rather than knowing docket numbers (your words, Dec 23): an item's docket number comes with it, so later items with
+  // the same number join the case by themselves; one with none is put on the case as it is. A number not on any agenda yet
+  // can still be added from the search box.
+  var caseSheet = null, cp = { dockets: [], items: {}, body: '', list: null };
   function openCaseSheet(c) {
     if (!caseSheet) {
       caseSheet = el('div', 'scrim'); caseSheet.id = 'casesheet';
-      var f = el('form', 'sheet'); f.noValidate = true;
+      var f = el('form', 'sheet wide'); f.noValidate = true;
       var hd = el('div', 'sheet-head');
       hd.appendChild(el('h2', 'cs-head'));
       var x = el('button', 'x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.title = 'Close';
       x.addEventListener('click', function () { caseSheet.hidden = true; });
       hd.appendChild(x); f.appendChild(hd);
       var lt = el('label', null, 'Title'), ti = el('input', 'cs-title'); ti.maxLength = 120; lt.appendChild(ti); f.appendChild(lt);
-      var ls = el('label', null, 'A few lines on what it is'), su = el('textarea', 'cs-summary'); su.rows = 4; su.maxLength = 1500; ls.appendChild(su); f.appendChild(ls);
-      var ld = el('label', null, 'Docket numbers (optional)'), dk = el('input', 'cs-dockets'); dk.placeholder = 'BD-2026-070, BD-2026-071'; ld.appendChild(dk); f.appendChild(ld);
-      f.appendChild(el('p', 'hint', 'Separate them with commas. An agenda item with one of them shows on the case by itself.'));
+      var ls = el('label', null, 'A few lines on what it is'), su = el('textarea', 'cs-summary'); su.rows = 3; su.maxLength = 1500; ls.appendChild(su); f.appendChild(ls);
+      var pick = el('div', 'places-box cs-pick');
+      pick.appendChild(el('p', 'label', 'Its agenda items'));
+      pick.appendChild(el('div', 'chips cs-chosen'));
+      pick.appendChild(el('p', 'hint', 'Tap items below to put them on the case. An item\'s docket number comes with it: later agenda items with the same number show on the case by themselves.'));
+      var bodies = el('div', 'chips cs-bodies');
+      [['', 'All'], ['City Council', 'City Council'], ['Planning Commission', 'Planning Commission'], ['Board of Adjustment', 'Board of Adjustment']].forEach(function (o) {
+        var bb = button(o[1], 'small toggle', function () { cp.body = o[0]; drawPick(); });
+        bb.dataset.body = o[0];
+        bodies.appendChild(bb);
+      });
+      pick.appendChild(bodies);
+      var q = el('input', 'cs-q'); q.type = 'search'; q.placeholder = 'Search by words, address, item or docket number'; q.setAttribute('aria-label', 'Search the agenda'); q.autocomplete = 'off';
+      q.addEventListener('input', function () { drawPick(); });
+      q.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+      pick.appendChild(q);
+      pick.appendChild(el('p', 'muted cs-count'));
+      pick.appendChild(el('ul', 'results cs-results'));
+      f.appendChild(pick);
       f.appendChild(el('p', 'err cs-err'));
       var row = el('div', 'row'), save = button('Save', 'primary', function () {}); save.type = 'submit';
       row.appendChild(save); row.appendChild(button('Cancel', '', function () { caseSheet.hidden = true; }));
@@ -1054,7 +1073,7 @@
         e.preventDefault();
         var id = caseSheet.dataset.id || '';
         caseSheet.querySelector('.cs-err').textContent = '';
-        act(save, 'Saving…', function () { return api('saveCase', { id: id, title: ti.value, summary: su.value, dockets: dk.value }); }, id ? 'Saved.' : 'Case made.').then(function (d) {
+        act(save, 'Saving…', function () { return api('saveCase', { id: id, title: ti.value, summary: su.value, dockets: cp.dockets.join(', '), items: Object.keys(cp.items) }); }, id ? 'Saved.' : 'Case made.').then(function (d) {
           caseSheet.hidden = true;
           if (location.hash === '#/c/' + d.id) route(); else location.hash = '#/c/' + d.id;
         }, function (err) { caseSheet.querySelector('.cs-err').textContent = err.message; });
@@ -1067,9 +1086,62 @@
     caseSheet.querySelector('.cs-head').textContent = c ? 'Change the case' : 'New case';
     caseSheet.querySelector('.cs-title').value = c ? c.title : '';
     caseSheet.querySelector('.cs-summary').value = c ? c.summary : '';
-    caseSheet.querySelector('.cs-dockets').value = c ? c.dockets.join(', ') : '';
+    caseSheet.querySelector('.cs-q').value = '';
     caseSheet.querySelector('.cs-err').textContent = '';
+    cp.dockets = c ? c.dockets.slice() : []; cp.items = {}; cp.body = '';
     caseSheet.hidden = false;
+    drawPick();
+    if (!cp.list) api('items').then(function (d) { cp.list = d.items; drawPick(); }, function (err) { caseSheet.querySelector('.cs-count').textContent = err.message; });
+  }
+  function docketOf(x) { return String(x.caseId || '').trim().toUpperCase(); }
+  function pickLabel(x) { var b = BODIES[x.body]; return (b ? b.abbr : x.body) + ' ' + shortDay(x.date) + ' · Item ' + x.item; }
+  function picked(x) { var d = docketOf(x); return d ? cp.dockets.indexOf(d) !== -1 : !!cp.items[x.key]; }
+  function togglePick(x) {
+    var d = docketOf(x);
+    if (d) { if (cp.dockets.indexOf(d) === -1) cp.dockets.push(d); else cp.dockets = cp.dockets.filter(function (y) { return y !== d; }); }
+    else if (cp.items[x.key]) delete cp.items[x.key]; else cp.items[x.key] = x;
+    drawPick();
+  }
+  // The chosen items (as their docket numbers), then the agenda to pick from: the newest 40 for the body chosen, or every match.
+  function drawPick() {
+    var sh = caseSheet, chosen = sh.querySelector('.cs-chosen'), out = sh.querySelector('.cs-results'), count = sh.querySelector('.cs-count');
+    var words = sh.querySelector('.cs-q').value.trim().toLowerCase();
+    chosen.textContent = '';
+    if (!cp.dockets.length && !Object.keys(cp.items).length) chosen.appendChild(el('span', 'muted', 'None yet.'));
+    var chip = function (label, off) {
+      var ch = el('span', 'place');
+      ch.appendChild(document.createTextNode(label + ' '));
+      var xb = button('×', 'small link', off); xb.setAttribute('aria-label', 'Take off ' + label);
+      ch.appendChild(xb); chosen.appendChild(ch);
+    };
+    cp.dockets.forEach(function (d) {
+      var it = (cp.list || []).filter(function (x) { return docketOf(x) === d; })[0];
+      chip(d + (it && it.address ? ' · ' + it.address : ''), function () { cp.dockets = cp.dockets.filter(function (y) { return y !== d; }); drawPick(); });
+    });
+    Object.keys(cp.items).forEach(function (k) { chip(pickLabel(cp.items[k]), function () { delete cp.items[k]; drawPick(); }); });
+    [].forEach.call(sh.querySelectorAll('.cs-bodies .btn'), function (b) { var on = b.dataset.body === cp.body; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    out.textContent = '';
+    if (!cp.list) { count.textContent = 'Loading the agenda…'; return; }
+    var hits = cp.list.filter(function (x) {
+      if (cp.body && x.body !== cp.body) return false;
+      return !words || [x.body, BODIES[x.body] ? BODIES[x.body].abbr : '', shortDay(x.date), x.date, 'item ' + x.item, x.caseId, x.subject, x.address].join(' ').toLowerCase().indexOf(words) !== -1;
+    });
+    var shown = words ? hits.slice(0, 60) : hits.slice(0, 40);
+    count.textContent = words ? (hits.length ? hits.length + ' match' + (hits.length === 1 ? '' : 'es') + (hits.length > shown.length ? ', the newest ' + shown.length + ' shown' : '') + '.' : 'No agenda item matches.') :
+      'The newest ' + shown.length + (cp.body ? ' at the ' + cp.body : '') + '. Search to find older ones.';
+    shown.forEach(function (x) {
+      var li = el('li'), on = picked(x);
+      var b = button((on ? '✓ ' : '') + pickLabel(x) + (x.caseId ? ' · ' + x.caseId : '') + (x.subject ? ': ' + x.subject : ''), 'small link' + (on ? ' on' : ''), function () { togglePick(x); });
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      li.appendChild(b); out.appendChild(li);
+    });
+    // A docket number that isn't on any agenda yet: typed in the search box, and added as it is.
+    var typed = sh.querySelector('.cs-q').value.trim().toUpperCase();
+    if (words && !hits.length && /^[A-Z0-9][A-Z0-9-]{3,39}$/.test(typed) && /\d/.test(typed) && cp.dockets.indexOf(typed) === -1) {
+      var li2 = el('li');
+      li2.appendChild(button('Add ' + typed + ' as a docket number', 'small', function () { cp.dockets.push(typed); sh.querySelector('.cs-q').value = ''; drawPick(); }));
+      out.appendChild(li2);
+    }
   }
 
   /* ── A meeting: its agenda, item by item ── */

@@ -1193,7 +1193,7 @@ function docCounter_() {
 function items_(req) {
   accountOf_(req.token, true);
   return { items: docket_().map(function (it) {
-    return { key: it.key, date: it.date, body: it.body, item: it.item, caseId: it.caseId, subject: String(it.subject || '').slice(0, 120) };
+    return { key: it.key, date: it.date, body: it.body, item: it.item, caseId: it.caseId, subject: String(it.subject || '').slice(0, 120), address: String(it.address || '').slice(0, 120) };
   }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); }) };
 }
 // The documents for a place (item:…, shed:…, library), or all of them (all). Approved ones for any member; one

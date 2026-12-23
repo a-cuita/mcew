@@ -112,7 +112,7 @@ function case_(req) {
         url: 'https://drive.google.com/file/d/' + d['File ID'] + '/view', thumb: 'https://drive.google.com/thumbnail?id=' + d['File ID'] + '&sz=w200' });
     }
   });
-  dated.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  dated.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   files.sort(function (a, b) { return b.at - a.at; });
   var ups = updatesOf_(id).map(function (u) {
     var o = { id: String(u['Update ID']), text: String(u.Text), at: ms_(u.At) };
@@ -140,12 +140,16 @@ function subscribersOf_(id) {
 
 /* ── A Caseworker's changes ── */
 
-// A new case, or a change to one (with its id): a title, a few lines, and its docket numbers.
+// A new case, or a change to one (with its id): a title, a few lines, and its docket numbers. The Caseworker picks agenda
+// items rather than typing numbers (your words, Dec 23): an item with a docket number brings it (the page sends it in
+// dockets); one with none comes in items, and is put on the case by hand.
 function saveCase_(req) {
   var a = caseworkerOf_(req);
   var title = clean_(req.title, CASE_LIMITS.titleMax).replace(/\s+/g, ' '), summary = clean_(req.summary, CASE_LIMITS.summaryMax);
-  var dockets = docketsOf_(req.dockets);
+  var dockets = docketsOf_(req.dockets), keys = Array.isArray(req.items) ? req.items.map(String) : [];
   if (!title) throw new Error('Give the case a title.');
+  if (keys.length > 50) throw new Error('That\'s more than 50 agenda items at once.');
+  keys.forEach(function (k) { caseTarget_('item:' + k); });
   if (dockets.length > CASE_LIMITS.dockets) throw new Error('That\'s more than ' + CASE_LIMITS.dockets + ' docket numbers.');
   if (dockets.some(function (d) { return d.length > CASE_LIMITS.docketMax; })) throw new Error('A docket number is ' + CASE_LIMITS.docketMax + ' letters at most.');
   return withLock_(function () {
@@ -159,6 +163,11 @@ function saveCase_(req) {
       append_(TAB.cases, { 'Case ID': id, Kind: CASE_KIND, Title: title, Summary: summary, Dockets: dockets.join(', '), State: 'Following',
         By: a['Account ID'], Created: new Date(), Updated: new Date() });
     }
+    keys.forEach(function (k) {
+      var t = 'item:' + k, had = linkRow_(id, t);
+      if (had) { if (had.removed) set_(TAB.caseLinks, had.row, 'Removed', ''); }
+      else append_(TAB.caseLinks, { 'Case ID': id, Target: t, Public: '', Removed: '', By: a['Account ID'], At: new Date() });
+    });
     return { id: id };
   });
 }
