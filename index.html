@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCEW · Montgomery Civic & Enviro Watch</title>
 <meta name="description" content="Montgomery's City Council, Planning Commission and Board of Adjustment meetings, item by item, with room to talk about them.">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <header class="top">
@@ -107,6 +107,7 @@
   <form class="sheet wide" id="doc-form" novalidate>
     <div class="sheet-head"><h2 id="doc-head">Add a document</h2><button class="x" id="doc-close" type="button" aria-label="Close" title="Close">×</button></div>
     <p class="muted" id="doc-say"></p>
+    <div class="warn" id="doc-warn" role="note" hidden><strong>⚠️ Anyone with a document's link can open it.</strong> Don't upload anything that isn't meant for the public, or anything with private or sensitive information.<span id="doc-warn-review"> An admin reviews every upload before it's approved and shown on the site.</span></div>
     <label id="doc-file-row">The file<input id="doc-file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.jpg,.jpeg,.png,.gif,.webp,.heic"></label>
     <p class="hint" id="doc-limit">20 MB limit. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.</p>
     <label>Title<input id="doc-title" maxlength="150" placeholder="What it is, in a few words"></label>
@@ -157,6 +158,6 @@
 
 <script src="config.js?v=4"></script>
 <script src="sheds.js?v=1"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

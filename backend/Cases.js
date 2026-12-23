@@ -1,0 +1,360 @@
+/* MCEW Public: cases we're following, and their updates by email (|S10-P4, round 1, Dec 23, 2026).
+ *
+ * A Caseworker (or an admin) makes a case, tags agenda items, events and documents to it, and posts its updates; an
+ * agenda item whose Case / Docket ID is one of the case's docket numbers is on it by itself (|Q1150 (a)). Anyone, with
+ * no MCEW account, subscribes to a case's updates by email (|Q1148), and is subscribed once they tap Confirm in the
+ * email that comes first (|Q1154 (a)). An email goes out only when a Caseworker posts an update with Email the
+ * subscribers ticked (|Q1151 (a)), one to each subscriber, from Help A Brother Out's address (|Q1153 (a)), each with a
+ * one-tap Unsubscribe. Gmail caps a day's sending: when it stops partway, the update says how many it reached, and
+ * Send the rest sends the others later.
+ * The tabs are in Code.js's TAB (cases, caseUpdates, caseLinks, subscribers). handle_ finds these requests in CASE_ACTIONS.
+ */
+
+var CASE_ACTIONS = {
+  cases: cases_,
+  case: case_,
+  saveCase: saveCase_,
+  closeCase: closeCase_,
+  tagCase: tagCase_,
+  untagCase: untagCase_,
+  docPublic: docPublic_,
+  subscribe: subscribe_,
+  confirmSub: confirmSub_,
+  unsubscribe: unsubscribe_,
+  postUpdate: postUpdate_,
+  sendRest: sendRest_
+};
+var CASE_KIND = 'Case';
+var CASE_LIMITS = { titleMax: 120, summaryMax: 1500, updateMax: 3000, dockets: 20, docketMax: 40, nameMax: 40, asksAnHour: 3, saveEvery: 25 };
+
+/* ── Reading cases ── */
+
+function caseworkerOf_(req) {
+  var a = accountOf_(req.token, true);
+  if (!caseworker_(a)) throw new Error('Only a Caseworker or an admin can do that.');
+  return a;
+}
+function caseRow_(id) {
+  var c = rows_(TAB.cases).filter(function (r) { return String(r['Case ID']) === String(id || ''); })[0];
+  if (!c) throw new Error('That case isn\'t on MCEW now.');
+  return c;
+}
+// A docket number as the Agenda tab's Case / Docket ID is compared: no spaces at its ends, in capitals.
+function docketKey_(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+function docketsOf_(v) { return String(v || '').split(/[\s,;]+/).map(docketKey_).filter(Boolean); }
+// Every case's links, by case: { target: {row, public, removed} }.
+function caseLinks_() {
+  var out = {};
+  rows_(TAB.caseLinks).forEach(function (r) {
+    var id = String(r['Case ID']), t = String(r.Target || '').trim();
+    if (!t) return;
+    (out[id] = out[id] || {})[t] = { row: r._row, public: isTrue_(r.Public), removed: isTrue_(r.Removed) };
+  });
+  return out;
+}
+// What's on a case: its links not taken off, and the agenda items its docket numbers bring (auto), unless taken off.
+function taggedOf_(c, links, items) {
+  var mine = links[String(c['Case ID'])] || {}, out = {};
+  Object.keys(mine).forEach(function (t) { if (!mine[t].removed) out[t] = { auto: false, public: mine[t].public }; });
+  var dockets = docketsOf_(c.Dockets);
+  if (dockets.length) items.forEach(function (it) {
+    var t = 'item:' + it.key;
+    if (dockets.indexOf(docketKey_(it.caseId)) !== -1 && !(mine[t] && mine[t].removed) && !out[t]) out[t] = { auto: true, public: false };
+  });
+  return out;
+}
+function updatesOf_(id) {
+  return rows_(TAB.caseUpdates).filter(function (u) { return String(u['Case ID']) === String(id); })
+    .sort(function (a, b) { return ms_(b.At) - ms_(a.At) || b._row - a._row; });
+}
+// The home page's list (Cases we're following, |S10-U3): each case still followed, its latest news first. With a target
+// (item:…, ev:…, doc:…), a Caseworker's chooser also learns which cases it's on.
+function cases_(req) {
+  var me = accountOf_(req.token, false), can = caseworker_(me), links = caseLinks_(), items = docket_(), target = String(req.target || '');
+  var ups = {};
+  rows_(TAB.caseUpdates).forEach(function (u) {
+    var id = String(u['Case ID']), at = ms_(u.At);
+    ups[id] = ups[id] || { n: 0, at: 0 };
+    ups[id].n++; if (at > ups[id].at) ups[id].at = at;
+  });
+  var out = rows_(TAB.cases).filter(function (c) { return String(c.Kind || CASE_KIND) === CASE_KIND && String(c.State) !== 'Closed'; }).map(function (c) {
+    var id = String(c['Case ID']), u = ups[id] || { n: 0, at: 0 };
+    var o = { id: id, title: String(c.Title), updates: u.n, latest: u.at || ms_(c.Created) };
+    if (can && target) o.on = !!taggedOf_(c, links, items)[target];
+    return o;
+  });
+  out.sort(function (a, b) { return b.latest - a.latest; });
+  return { cases: out, me: meOut_(me), can: can };
+}
+// A case's own page: its few lines, its updates (newest first), and what's on it; for a Caseworker, its subscribers too.
+// A document on it shows to members (|Q1160 (a)); signed out, only the ones switched to public on this page (|Q1155).
+function case_(req) {
+  var c = caseRow_(req.id), me = accountOf_(req.token, false), can = caseworker_(me), id = String(c['Case ID']);
+  var items = docket_(), tagged = taggedOf_(c, caseLinks_(), items), results = results_();
+  var byKey = {}; items.forEach(function (it) { byKey[it.key] = it; });
+  var evs = {}; events_().forEach(function (e) { evs[e.id] = e; });
+  var docs = {}; rows_(TAB.documents).forEach(function (d) { if (d.State === 'Approved') docs[String(d['Doc ID'])] = d; });
+  var names = names_(), dated = [], files = [], hidden = 0;
+  Object.keys(tagged).forEach(function (t) {
+    var on = tagged[t], k = t.indexOf(':') === -1 ? '' : t.slice(0, t.indexOf(':')), v = t.slice(k.length + 1);
+    if (k === 'item' && byKey[v]) {
+      var it = byKey[v], r = results[v];
+      dated.push({ target: t, kind: 'item', auto: on.auto, key: it.key, date: it.date, body: it.body, item: it.item, caseId: it.caseId, subject: it.subject,
+        address: it.address, outcome: r ? r.result : it.outcome, vote: r ? r.vote : it.vote });
+    } else if (k === 'ev' && evs[v]) {
+      var e = evs[v];
+      dated.push({ target: t, kind: 'event', id: e.id, date: e.date, time: e.time, title: e.title, place: e.place });
+    } else if (k === 'doc' && docs[v]) {
+      var d = docs[v];
+      if (!me && !on.public) { hidden++; return; }
+      files.push({ target: t, kind: 'doc', id: String(d['Doc ID']), title: String(d.Title), note: String(d.Note || ''), name: String(d['File name']), type: String(d.Type),
+        size: Number(d.Size) || 0, by: names[d.By] || 'Someone', at: ms_(d.At), public: on.public,
+        url: 'https://drive.google.com/file/d/' + d['File ID'] + '/view', thumb: 'https://drive.google.com/thumbnail?id=' + d['File ID'] + '&sz=w200' });
+    }
+  });
+  dated.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  files.sort(function (a, b) { return b.at - a.at; });
+  var ups = updatesOf_(id).map(function (u) {
+    var o = { id: String(u['Update ID']), text: String(u.Text), at: ms_(u.At) };
+    if (can) { o.by = names[u.By] || ''; o.emailed = isTrue_(u.Emailed); o.sent = Number(u.Sent) || 0; o.meant = Number(u.Meant) || 0; }
+    return o;
+  });
+  var out = { id: id, title: String(c.Title), summary: String(c.Summary || ''), dockets: docketsOf_(c.Dockets), state: String(c.State) === 'Closed' ? 'Closed' : 'Following',
+    updates: ups, dated: dated, docs: files, docsHidden: hidden };
+  if (can) out.subscribers = subscribersOf_(id);
+  return { case: out, me: meOut_(me), can: can };
+}
+// For a Caseworker (|Q1157): each subscriber as first name and last initial, with their zip code, and a count by zip code.
+// Their emails stay in the Sheet, for the admins.
+function subscribersOf_(id) {
+  var subs = rows_(TAB.subscribers).filter(function (s) { return String(s['Case ID']) === id; });
+  var on = subs.filter(function (s) { return s.State === 'Subscribed'; }), zips = {};
+  on.forEach(function (s) { var z = String(s['Zip code'] || '').replace(/^'/, '') || 'No zip code'; zips[z] = (zips[z] || 0) + 1; });
+  return { subscribed: on.length, waiting: subs.filter(function (s) { return s.State === 'Waiting'; }).length,
+    list: on.map(function (s) {
+      var last = String(s['Last name'] || '').trim();
+      return { name: String(s['First name'] || '').trim() + (last ? ' ' + last.charAt(0).toUpperCase() + '.' : ''), zip: String(s['Zip code'] || '').replace(/^'/, '') };
+    }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; }),
+    byZip: Object.keys(zips).sort(function (a, b) { return zips[b] - zips[a] || (a < b ? -1 : 1); }).map(function (z) { return { zip: z, n: zips[z] }; }) };
+}
+
+/* ── A Caseworker's changes ── */
+
+// A new case, or a change to one (with its id): a title, a few lines, and its docket numbers.
+function saveCase_(req) {
+  var a = caseworkerOf_(req);
+  var title = clean_(req.title, CASE_LIMITS.titleMax).replace(/\s+/g, ' '), summary = clean_(req.summary, CASE_LIMITS.summaryMax);
+  var dockets = docketsOf_(req.dockets);
+  if (!title) throw new Error('Give the case a title.');
+  if (dockets.length > CASE_LIMITS.dockets) throw new Error('That\'s more than ' + CASE_LIMITS.dockets + ' docket numbers.');
+  if (dockets.some(function (d) { return d.length > CASE_LIMITS.docketMax; })) throw new Error('A docket number is ' + CASE_LIMITS.docketMax + ' letters at most.');
+  return withLock_(function () {
+    var id = String(req.id || '');
+    if (id) {
+      var c = caseRow_(id);
+      set_(TAB.cases, c._row, 'Title', title); set_(TAB.cases, c._row, 'Summary', summary);
+      set_(TAB.cases, c._row, 'Dockets', dockets.join(', ')); set_(TAB.cases, c._row, 'Updated', new Date());
+    } else {
+      id = 'K' + Utilities.getUuid().replace(/-/g, '').slice(0, 10);
+      append_(TAB.cases, { 'Case ID': id, Kind: CASE_KIND, Title: title, Summary: summary, Dockets: dockets.join(', '), State: 'Following',
+        By: a['Account ID'], Created: new Date(), Updated: new Date() });
+    }
+    return { id: id };
+  });
+}
+// Closed: off the home page, its page kept, no more updates (Reopen brings it back).
+function closeCase_(req) {
+  caseworkerOf_(req);
+  return withLock_(function () {
+    var c = caseRow_(req.id);
+    set_(TAB.cases, c._row, 'State', req.closed === false ? 'Following' : 'Closed');
+    set_(TAB.cases, c._row, 'Updated', new Date());
+    return { id: String(c['Case ID']), state: req.closed === false ? 'Following' : 'Closed' };
+  });
+}
+// What a target names, checked: an agenda item, an event, or an approved document.
+function caseTarget_(t) {
+  t = String(t || '');
+  var m = /^(item|ev|doc):(.+)$/.exec(t);
+  if (!m) throw new Error('That can\'t be put on a case.');
+  if (m[1] === 'item') {
+    if (/^ev\|/.test(m[2]) || ownItem_(m[2])) throw new Error('That can\'t be put on a case.');
+    itemByKey_(m[2]);
+  } else if (m[1] === 'ev') {
+    if (!events_().some(function (e) { return e.id === m[2] && e.kind === EVENT; })) throw new Error('That event isn\'t on the calendar now.');
+  } else {
+    var d = docRow_(m[2]);
+    if (!d || d.State !== 'Approved') throw new Error('Only a document that\'s been approved can go on a case.');
+  }
+  return t;
+}
+function linkRow_(id, t) { return (caseLinks_()[String(id)] || {})[t] || null; }
+function tagCase_(req) {
+  var a = caseworkerOf_(req), t = caseTarget_(req.target);
+  return withLock_(function () {
+    var c = caseRow_(req.id), id = String(c['Case ID']), had = linkRow_(id, t);
+    if (had) { set_(TAB.caseLinks, had.row, 'Removed', ''); set_(TAB.caseLinks, had.row, 'By', a['Account ID']); set_(TAB.caseLinks, had.row, 'At', new Date()); }
+    else append_(TAB.caseLinks, { 'Case ID': id, Target: t, Public: '', Removed: '', By: a['Account ID'], At: new Date() });
+    return { id: id, target: t, on: true };
+  });
+}
+// Take off: a link is kept, marked Removed, so an item its docket number brings stays off too.
+function untagCase_(req) {
+  var a = caseworkerOf_(req), t = String(req.target || '');
+  if (!/^(item|ev|doc):./.test(t)) throw new Error('That isn\'t on the case.');
+  return withLock_(function () {
+    var c = caseRow_(req.id), id = String(c['Case ID']), had = linkRow_(id, t);
+    if (had) { set_(TAB.caseLinks, had.row, 'Removed', true); set_(TAB.caseLinks, had.row, 'By', a['Account ID']); set_(TAB.caseLinks, had.row, 'At', new Date()); }
+    else append_(TAB.caseLinks, { 'Case ID': id, Target: t, Public: '', Removed: true, By: a['Account ID'], At: new Date() });
+    return { id: id, target: t, on: false };
+  });
+}
+// A document on a case, switched to public on that case's page only (|Q1155, |Q1160 (a)); the Library keeps its rule.
+function docPublic_(req) {
+  caseworkerOf_(req);
+  var t = 'doc:' + String(req.doc || '');
+  return withLock_(function () {
+    var c = caseRow_(req.id), had = linkRow_(c['Case ID'], t);
+    if (!had || had.removed) throw new Error('That document isn\'t on this case now.');
+    set_(TAB.caseLinks, had.row, 'Public', req.on ? true : '');
+    return { doc: String(req.doc), public: !!req.on };
+  });
+}
+
+/* ── Subscribing, with no account ── */
+
+// A link in an email: back to the site, or, for a subscription made in the preview, to the preview (LOCAL.PREVIEW_URL,
+// the dev link's ?p=preview), which opens the page at it (?go=).
+function caseLink_(via, path) {
+  var pv = String(local_().PREVIEW_URL || '');
+  if (via === 'Preview' && pv) return pv + (pv.indexOf('?') === -1 ? '?' : '&') + 'go=' + encodeURIComponent(path);
+  return (local_().SITE_URL || '') + '#/' + path;
+}
+// What we do with what a subscriber gives us (|Q1161, your words): said under each box on the page, and here in every email.
+function keptFor_() {
+  return 'What we do with what you gave us: your email is for this case\'s updates and to contact you about it, only; your first name, ' +
+    'so we can greet you by name; your last name and zip code, if you gave them: only your last initial shows to the people running ' +
+    'this case, and your zip code maps where interest in the case comes from.';
+}
+function hi_(s) { var f = String(s['First name'] || '').trim(); return f ? 'Hi ' + f + ',' : 'Hi,'; }
+function subByToken_(token) {
+  var t = String(token || '');
+  if (!/^[0-9a-f]{32}$/.test(t)) return null;
+  return rows_(TAB.subscribers).filter(function (s) { return s.Token === t; })[0] || null;
+}
+// Subscribe to updates on this case (|Q1148): an email and a first name; a last name and a zip code if they like (|Q1161).
+// A confirming email comes first. The answer is the same whether or not the email was subscribed already.
+function subscribe_(req) {
+  var c = caseRow_(req.id), id = String(c['Case ID']);
+  if (String(c.State) === 'Closed') throw new Error('This case is closed: no more updates are coming.');
+  var email = emailOf_(req.email), first = clean_(req.first, CASE_LIMITS.nameMax).replace(/\s+/g, ' '), last = clean_(req.last, CASE_LIMITS.nameMax).replace(/\s+/g, ' ');
+  var zip = String(req.zip || '').trim();
+  if (!first) throw new Error('Type your first name.');
+  if (zip && !/^\d{5}$/.test(zip)) throw new Error('A zip code is 5 numbers.');
+  return withLock_(function () {
+    var mine = rows_(TAB.subscribers).filter(function (s) { return String(s['Case ID']) === id && String(s.Email).toLowerCase() === email; })[0];
+    // Three tries an hour for one email on one case, so nobody fills someone's inbox with confirming emails.
+    var asks = CacheService.getScriptCache(), k = 'sub-asks:' + id + ':' + email, n = Number(asks.get(k) || 0);
+    if (n >= CASE_LIMITS.asksAnHour) throw new Error('That\'s ' + CASE_LIMITS.asksAnHour + ' tries in an hour for that email. Check your email, or try again later.');
+    asks.put(k, String(n + 1), 3600);
+    var token = Utilities.getUuid().replace(/-/g, ''), title = String(c.Title);
+    if (mine && mine.State === 'Subscribed') {
+      set_(TAB.subscribers, mine._row, 'First name', first); set_(TAB.subscribers, mine._row, 'Last name', last);
+      set_(TAB.subscribers, mine._row, 'Zip code', zip ? "'" + zip : ''); set_(TAB.subscribers, mine._row, 'Asked', new Date());
+      mail_(email, 'You\'re already subscribed: ' + title,
+        hi_({ 'First name': first }) + '\n\nYou already get the updates on "' + title + '" from MCEW, Montgomery Civic & Enviro Watch. Nothing has changed.\n\n' +
+        'To stop them, tap: ' + caseLink_(mine.Via, 's/stop/' + mine.Token) + '\n\nHelp A Brother Out Foundation');
+      return { sent: true };
+    }
+    var row = { 'Subscriber ID': mine ? mine['Subscriber ID'] : 'U' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), 'Case ID': id, Email: email,
+      'First name': first, 'Last name': last, 'Zip code': zip ? "'" + zip : '', State: 'Waiting', Token: token, Via: via_, Asked: new Date(), Confirmed: '', Ended: '', 'Last sent': '' };
+    if (mine) ['First name', 'Last name', 'Zip code', 'State', 'Token', 'Via', 'Asked', 'Confirmed', 'Ended'].forEach(function (h) { set_(TAB.subscribers, mine._row, h, row[h]); });
+    else append_(TAB.subscribers, row);
+    mail_(email, 'Confirm: updates on ' + title,
+      hi_(row) + '\n\nTap this link to start getting updates on "' + title + '" from MCEW, Montgomery Civic & Enviro Watch:\n' + caseLink_(via_, 's/confirm/' + token) +
+      '\n\nIf you didn\'t ask for this, you can ignore this email, and nothing more will come.\n\n' + keptFor_() + '\n\nHelp A Brother Out Foundation');
+    return { sent: true };
+  });
+}
+// The confirm link (|Q1154): subscribed from now on. Its token comes as sub (token is a signed-in person's).
+function confirmSub_(req) {
+  return withLock_(function () {
+    var s = subByToken_(req.sub);
+    if (!s) throw new Error('That link isn\'t one MCEW knows. Subscribe again on the case\'s page.');
+    var c = caseRow_(s['Case ID']);
+    if (s.State !== 'Subscribed') {
+      set_(TAB.subscribers, s._row, 'State', 'Subscribed'); set_(TAB.subscribers, s._row, 'Confirmed', new Date()); set_(TAB.subscribers, s._row, 'Ended', '');
+    }
+    return { id: String(c['Case ID']), title: String(c.Title), state: 'Subscribed' };
+  });
+}
+// The Unsubscribe link in every email: one tap, and no more come.
+function unsubscribe_(req) {
+  return withLock_(function () {
+    var s = subByToken_(req.sub);
+    if (!s) throw new Error('That link isn\'t one MCEW knows.');
+    var c = caseRow_(s['Case ID']);
+    if (s.State !== 'Unsubscribed') { set_(TAB.subscribers, s._row, 'State', 'Unsubscribed'); set_(TAB.subscribers, s._row, 'Ended', new Date()); }
+    return { id: String(c['Case ID']), title: String(c.Title), state: 'Unsubscribed' };
+  });
+}
+
+/* ── Updates, and their emails ── */
+
+// A Caseworker posts an update; with Email the subscribers ticked, each subscriber gets it (|Q1151 (a)).
+function postUpdate_(req) {
+  var a = caseworkerOf_(req), text = clean_(req.text, CASE_LIMITS.updateMax);
+  if (!text) throw new Error('Write the update first.');
+  var made = withLock_(function () {
+    var c = caseRow_(req.id), id = String(c['Case ID']);
+    if (String(c.State) === 'Closed') throw new Error('This case is closed. Reopen it to post an update.');
+    var subs = req.email ? rows_(TAB.subscribers).filter(function (s) { return String(s['Case ID']) === id && s.State === 'Subscribed'; }) : [];
+    var u = { 'Update ID': 'N' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), 'Case ID': id, Text: text, By: a['Account ID'], At: new Date(),
+      Emailed: !!req.email, Sent: 0, Meant: subs.length };
+    append_(TAB.caseUpdates, u);
+    set_(TAB.cases, c._row, 'Updated', new Date());
+    return { c: c, u: u, subs: subs };
+  });
+  var sent = made.subs.length ? sendUpdate_(made.c, made.u, made.subs, 0) : { sent: 0, stopped: '' };
+  return { id: String(made.c['Case ID']), update: made.u['Update ID'], sent: sent.sent, meant: made.subs.length, stopped: sent.stopped };
+}
+// Send the rest: the newest update's emails that didn't go, to those subscribed when it was posted.
+function sendRest_(req) {
+  caseworkerOf_(req);
+  var c = caseRow_(req.id), id = String(c['Case ID']), u = updatesOf_(id)[0];
+  if (!u || !isTrue_(u.Emailed) || Number(u.Sent) >= Number(u.Meant)) throw new Error('Every email of the newest update has gone.');
+  var subs = rows_(TAB.subscribers).filter(function (s) {
+    return String(s['Case ID']) === id && s.State === 'Subscribed' && String(s['Last sent']) !== String(u['Update ID']) && ms_(s.Confirmed) <= ms_(u.At);
+  });
+  var sent = sendUpdate_(c, u, subs, Number(u.Sent) || 0);
+  return { id: id, update: String(u['Update ID']), sent: Number(u.Sent || 0) + sent.sent, meant: Number(u.Meant) || 0, stopped: sent.stopped };
+}
+// One email to each subscriber, each with its own Unsubscribe. Each one sent is marked on its subscriber (Last sent), and the
+// update's Sent count kept, every few, so a stop partway (Gmail's daily cap) leaves Send the rest knowing who's left.
+function sendUpdate_(c, u, subs, before) {
+  var title = String(c.Title), id = String(c['Case ID']), sent = 0, stopped = '', done = [];
+  var save = function () {
+    withLock_(function () {
+      done.forEach(function (row) { set_(TAB.subscribers, row, 'Last sent', u['Update ID']); });
+      var row = rows_(TAB.caseUpdates).filter(function (x) { return String(x['Update ID']) === String(u['Update ID']); })[0];
+      if (row) set_(TAB.caseUpdates, row._row, 'Sent', before + sent);
+    });
+    done = [];
+  };
+  for (var i = 0; i < subs.length; i++) {
+    var s = subs[i];
+    try {
+      mail_(String(s.Email), title + ': an update',
+        hi_(s) + '\n\n' + String(u.Text) + '\n\nThe case on MCEW: ' + caseLink_(s.Via, 'c/' + id) + '\n\n--\nYou\'re getting this because you subscribed to updates on "' +
+        title + '" on MCEW, Montgomery Civic & Enviro Watch. ' + keptFor_() + '\n\nUnsubscribe, with one tap: ' + caseLink_(s.Via, 's/stop/' + s.Token) +
+        '\n\nHelp A Brother Out Foundation');
+    } catch (err) {
+      stopped = 'Gmail stopped after ' + (before + sent) + ' (' + String(err.message || err) + '). Press Send the rest later, or tomorrow.';
+      break;
+    }
+    sent++; done.push(s._row);
+    if (done.length >= CASE_LIMITS.saveEvery) save();
+  }
+  save();
+  return { sent: sent, stopped: stopped };
+}

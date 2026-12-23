@@ -39,9 +39,10 @@ async function open(b, connected, opt = {}) {
     await ctx.addInitScript(() => {
       const runner = (ok, no) => ({ withSuccessHandler: f => runner(f, no), withFailureHandler: f => runner(ok, f),
         apiRun: json => { window.__apiRun(json).then(s => ok && ok(s), e => no && no(e)); } });
-      window.google = { script: { run: runner(null, null) } };
+      window.google = { script: { run: runner(null, null), url: { getLocation: cb => cb({ hash: '', parameter: window.__go ? { go: window.__go } : {}, parameters: {} }) } } };
     });
   }
+  if (opt.go) await ctx.addInitScript(go => { window.__go = go; }, opt.go);   // the dev link's ?go=, as google.script.url gives it (|S10-P4)
   const pg = await ctx.newPage(), errs = [];
   pg.on('pageerror', e => errs.push(String(e)));
   await pg.clock.install({ time: new Date(NOW) });
@@ -96,7 +97,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       /^BOA Board of Adjustment Thu, Dec 17 · 2 items/.test(coming[1]) && /^CC City Council Tue, Dec 1 · 2 items/.test(coming[2]), coming);
     check('on a phone, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
     const foot = await pg.$eval('#pills', p => [p.className, [...p.querySelectorAll('a')].map(a => a.textContent + ' ' + a.getAttribute('href')).join(','),
-      !!p.previousElementSibling.querySelector('.grid'), /^Coming up/.test(p.nextElementSibling.textContent)].join('|'));
+      !!p.previousElementSibling.querySelector('.grid'), /^Coming up/.test((n => { while (n && n.hidden) n = n.nextElementSibling; return n; })(p.nextElementSibling).textContent)].join('|'));
     check('the pills between the calendar and Coming up (|S9-U31); signed out, only "Explore Montgomery Area Watersheds" (|S9-U21)', foot === 'explore|Explore Montgomery Area Watersheds #/watersheds|true|true', foot);
     await shot(pg, '1-calendar');
     await pg.click('.month-head button >> nth=1');
@@ -1054,6 +1055,169 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('my location: no page errors', errs.length === 0, errs);
     await ctx.close();
 
+    // Cases we're following (|S10-P4, round 1): a Caseworker's case, Add to a case, Subscribe with no account, an update emailed,
+    // the warning on Add a document, and the preview's links from an email.
+    const PV = 'https://script.example.org/macros/s/DEV/dev?p=preview';
+    g.LOCAL.PREVIEW_URL = PV;
+    const cbook = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets;
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('.grid .chip'); await pg.waitForTimeout(300);
+    check('cases: signed out, with none yet, no Cases we\'re following', !!(await pg.$('[data-guide="cases"]')) === false || await pg.isHidden('[data-guide="cases"]'), null);
+    accounts.find(r => r[1] === 'ana@example.org')[3] = 'Caseworker';
+    await signIn(pg, 'ana@example.org');
+    await pg.waitForSelector('[data-guide="cases"]:not([hidden])');
+    const csOrder = await pg.$$eval('#view > *', es => es.filter(e => !e.hidden).map(e => e.getAttribute('data-guide') || e.className).join(','));
+    check('a Caseworker: Cases we\'re following between the pills and Coming up, "No cases yet", and New case', /pills,cases,coming-up/.test(csOrder) &&
+      /No cases yet\. Press New case to start one\./.test(await pg.textContent('[data-guide="cases"]')) && !!(await pg.$('[data-guide="new-case"]')), csOrder);
+    await pg.click('[data-guide="new-case"]');
+    await pg.waitForSelector('#casesheet:not([hidden])');
+    check('New case: Title, a few lines, Docket numbers, and what docket numbers do', (await pg.textContent('#casesheet .cs-head')) === 'New case' &&
+      /An agenda item with one of them shows on the case by itself\./.test(await pg.textContent('#casesheet')), null);
+    await pg.fill('#casesheet .cs-title', 'Newtown waste facility');
+    await pg.fill('#casesheet .cs-summary', 'The zoning case for a waste facility at 1401 N Decatur St.');
+    await pg.fill('#casesheet .cs-dockets', 'BD-2026-070, bd-2026-071');
+    slow = 800; await pg.click('#casesheet .btn.primary');
+    await pg.waitForSelector('.working-veil:not([hidden])');
+    const csVeil = await pg.textContent('.working-veil');
+    await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
+    check('Save dims the screen with "Saving…" while it waits (|S0-U40)', csVeil === 'Saving…', csVeil);
+    await pg.waitForSelector('.on-case .on-row');
+    const kid = (await pg.evaluate(() => location.hash)).slice(4);
+    check('…then the case\'s own page: its tag, title, few lines and docket numbers', /^K[0-9a-f]{10}$/.test(kid) && (await pg.textContent('#view h1')) === 'Newtown waste facility' &&
+      /1401 N Decatur St\./.test(await pg.textContent('#view > .card')) && /Docket numbers: BD-2026-070, BD-2026-071/.test(await pg.textContent('#view > .card')), kid);
+    const onRows = await pg.$$eval('.on-case .on-row', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()));
+    check('On this case: the two Board of Adjustment items its docket numbers bring, each with Take off', onRows.length === 2 && /^BOA Thu, Dec 17 · Item 3 · BD-2026-070 An administrative review/.test(onRows[0]) &&
+      /Item 4 · BD-2026-071/.test(onRows[1]) && onRows.every(r => /Take off$/.test(r)), onRows);
+    check('Subscribe: email, first name, last name and zip code, each saying why (|Q1161)', (await pg.$$eval('.sub-form label', ls => ls.map(l => l.firstChild.textContent).join('|'))) === 'Email|First name|Last name (optional)|Zip code (optional)' &&
+      (await pg.$$eval('.sub-form .why', ps => ps.map(p => p.textContent).join('|'))) === 'For this case\'s updates, and to contact you about it. Nothing else.|So our emails can greet you by name.|Only its first letter shows to the people running this case.|To map where interest in this case comes from.', null);
+    check('Updates: a box to write one, with Email the subscribers (0) ticked', !!(await pg.$('[data-guide="case-post"] textarea')) && /Email the subscribers \(0\)/.test(await pg.textContent('[data-guide="case-post"]')) &&
+      await pg.isChecked('[data-guide="case-post"] input[type=checkbox]'), null);
+    check('Subscribers: 0 subscribed', /0 subscribed/.test(await pg.textContent('.subscribers')), null);
+    check('on a phone, the case\'s page doesn\'t run off the side', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '20-case');
+    // Add to a case, from an item's ⋯: a Caseworker who isn't an archivist sees only that in it.
+    await pg.goto(SITE + '#/m/2026-12-01/city-council');
+    await pg.waitForSelector(it7 + ' .item-top .more');
+    await pg.click(it7 + ' .item-top .more');
+    check('an item\'s ⋯, for a Caseworker: Add to a case, and no Record result or Report live', (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Add to a case', null);
+    await pg.click(it7 + ' [data-guide="menu-case"]');
+    await pg.waitForSelector('#casechooser .cc-row');
+    check('Add to a case: what it is, and each case with Add', /Item 7 · RZ-2026-015: Rezone/.test(await pg.textContent('#casechooser .cc-what')) && (await pg.textContent('#casechooser .cc-row')) === 'Newtown waste facilityAdd', await pg.textContent('#casechooser .cc-row'));
+    await pg.click('#casechooser .cc-row .btn');
+    await pg.waitForFunction(() => /Take off/.test(document.querySelector('#casechooser .cc-row').textContent));
+    check('…Add: ✓ beside it, and Take off', (await pg.textContent('#casechooser .cc-row .cc-title')) === '✓ Newtown waste facility', null);
+    await shot(pg, '21-chooser');
+    await pg.click('#casechooser .x');
+    // On an event's page, and on a document in the Library.
+    let ev1 = cbook.Events.data.find(r => r[1] === 'Event');
+    if (!ev1) { ev1 = ['E1a2b3c4d5e', 'Event', "'2027-01-05", "'17:00", 'Community meeting on Newtown', 'Example Church', '', '', '', new Date(NOW), new Date(NOW)]; cbook.Events.data.push(ev1); }
+    if (ev1) {
+      await pg.goto(SITE + '#/e/' + ev1[0]); await pg.waitForSelector('.item h1');
+      check('an event\'s page, for a Caseworker: Add to a case', !!(await pg.$('.item .btn >> text=Add to a case')), null);
+    } else check('an event\'s page, for a Caseworker: Add to a case (no event to try)', false, null);
+    await pg.goto(SITE + '#/documents'); await pg.waitForSelector('.doc');
+    check('a document in the Library, for a Caseworker: Add to a case', !!(await pg.$('.doc .btn >> text=Add to a case')), null);
+    await pg.click('.doc .btn >> text=Add to a case');
+    await pg.waitForSelector('#casechooser:not([hidden]) .cc-row');
+    await pg.click('#casechooser .cc-row .btn >> text=Add');
+    await pg.waitForFunction(() => /Take off/.test(document.querySelector('#casechooser .cc-row').textContent));
+    await pg.click('#casechooser .x');
+    // The warning on Add a document (|Q1160): for a member, with the admin's review; for an admin, without it.
+    await pg.click('#view .btn >> text=Add a document');
+    await pg.waitForSelector('#docsheet:not([hidden])');
+    check('Add a document: the warning, plainly, with "An admin reviews every upload…"', await pg.isVisible('#doc-warn') &&
+      /Anyone with a document's link can open it\. Don't upload anything that isn't meant for the public, or anything with private or sensitive information\. An admin reviews every upload before it's approved and shown on the site\./.test(await pg.textContent('#doc-warn')) &&
+      await pg.isVisible('#doc-warn-review'), await pg.textContent('#doc-warn'));
+    check('…in its red box', (await pg.$eval('#doc-warn', e => getComputedStyle(e).borderTopWidth)) === '2px', null);
+    await shot(pg, '22-doc-warn');
+    await pg.click('#doc-cancel');
+    // The case now: the item put on by hand, by date with the others, and the document.
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.on-case .doc');
+    check('the case\'s page: the Council item first by date, then the two, and the document under Documents',
+      (await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent).join('|'))) === 'Tue, Dec 1 · Item 7 · RZ-2026-015|Thu, Dec 17 · Item 3 · BD-2026-070|Thu, Dec 17 · Item 4 · BD-2026-071' &&
+      /Public on this page: off/.test(await pg.textContent('.on-case .doc')), null);
+    check('the case\'s page: no page errors so far', errs.length === 0, errs);
+    await ctx.close();
+    // Signed out: the case on the home page, its page, the document kept for members, and Subscribe.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('[data-guide="cases"]:not([hidden]) .mrow');
+    check('signed out, the home page: Cases we\'re following, the case with "No updates yet", and no New case', /^CASE Newtown waste facility No updates yet$/.test((await pg.$eval('[data-guide="cases"] .mrow', e => e.innerText)).replace(/\s+/g, ' ').trim()) &&
+      !(await pg.$('[data-guide="new-case"]')), await pg.textContent('[data-guide="cases"]'));
+    await shot(pg, '23-home-cases');
+    await pg.click('[data-guide="cases"] .mrow'); await pg.waitForSelector('.on-case');
+    check('…its page: no Change, no box to post, no Take off, no subscribers; the document is for members, with Sign in', !(await pg.$('#view .btn >> text=Change')) && !(await pg.$('[data-guide="case-post"]')) &&
+      !/Take off/.test(await pg.textContent('.on-case')) && !(await pg.$('.subscribers')) && /1 document on this case for members\. Sign in to see it/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));
+    const subMail = g.__mail.length;
+    await pg.fill('.sub-form input[type=email]', 'pat@example.org');
+    await pg.click('.sub-form .btn.primary');
+    await pg.waitForSelector('.sub-form .err:not(:empty)');
+    check('Subscribe with no first name: "Type your first name."', (await pg.textContent('.sub-form .err')) === 'Type your first name.', null);
+    await pg.fill('.sub-form input[autocomplete=given-name]', 'Pat'); await pg.fill('.sub-form input[autocomplete=family-name]', 'Lee'); await pg.fill('.sub-form input[autocomplete=postal-code]', '36104');
+    slow = 800; await pg.click('.sub-form .btn.primary');
+    await pg.waitForSelector('.working-veil:not([hidden])');
+    const subVeil = await pg.textContent('.working-veil');
+    await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
+    await pg.waitForSelector('.sub-done');
+    check('Subscribe dims the screen with "Subscribing…", then says to check your email', subVeil === 'Subscribing…' && (await pg.textContent('.sub-done')) === 'Check your email: tap the link in it to confirm, and you\'re subscribed.', subVeil);
+    const cmail = g.__mail[g.__mail.length - 1], ctok = (cmail.body.match(/#\/s\/confirm\/([0-9a-f]{32})/) || [])[1];
+    check('…and the confirming email went to that address, linking back to the site', g.__mail.length === subMail + 1 && cmail.to === 'pat@example.org' && !!ctok && cmail.body.indexOf(SITE + '#/s/confirm/' + ctok) !== -1, cmail.body);
+    await pg.goto(SITE + '#/s/confirm/' + ctok); await pg.waitForSelector('#view h1');
+    check('its link: "You\'re subscribed", with Go to the case', (await pg.textContent('#view h1')) === 'You\'re subscribed' && /news on Newtown waste facility/.test(await pg.textContent('#view')) &&
+      (await pg.getAttribute('#view a.btn', 'href')) === '#/c/' + kid, await pg.textContent('#view'));
+    check('signed out: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    // The Caseworker posts an update, emailed; then switches the document to public, and closes the case.
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('[data-guide="case-post"]');
+    check('a Caseworker sees 1 subscribed: Pat L. · 36104, and 36104: 1', /1 subscribed/.test(await pg.textContent('.subscribers')) && /36104: 1/.test(await pg.textContent('.subscribers .chips')) &&
+      (await pg.textContent('.subscribers li')) === 'Pat L. · 36104' && /Email the subscribers \(1\)/.test(await pg.textContent('[data-guide="case-post"]')), await pg.textContent('.subscribers'));
+    const upMail = g.__mail.length;
+    await pg.fill('[data-guide="case-post"] textarea', '121 Disposal withdrew its application before the Board of Adjustment.');
+    slow = 800; await pg.click('[data-guide="case-post"] .btn.primary');
+    await pg.waitForSelector('.working-veil:not([hidden])');
+    const upVeil = await pg.textContent('.working-veil');
+    await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
+    await pg.waitForSelector('.update');
+    check('Post dims the screen with "Posting…"; then "Posted, and emailed to 1 of 1."', upVeil === 'Posting…' && /Posted, and emailed to 1 of 1\./.test(await pg.textContent('#toast')), [upVeil, await pg.textContent('#toast')]);
+    check('…the update on the page, with "Emailed to 1 of 1 · posted by Ana A."', /121 Disposal withdrew/.test(await pg.textContent('.update')) && /Emailed to 1 of 1 · posted by Ana A\./.test(await pg.textContent('.update')), await pg.textContent('.update'));
+    const umail = g.__mail[g.__mail.length - 1];
+    check('…and the email to Pat: the update, the case\'s link, why, and Unsubscribe', g.__mail.length === upMail + 1 && umail.to === 'pat@example.org' && umail.subject === 'Newtown waste facility: an update' &&
+      umail.body.indexOf(SITE + '#/c/' + kid) !== -1 && /Unsubscribe, with one tap: /.test(umail.body) && umail.body.indexOf('#/s/stop/' + ctok) !== -1, umail.body);
+    await pg.click('.on-case .doc .toggle');
+    await pg.waitForFunction(() => /Public on this page: on/.test(document.querySelector('.on-case .doc').textContent));
+    check('Public on this page: on', (await pg.getAttribute('.on-case .doc .toggle', 'aria-pressed')) === 'true', null);
+    await shot(pg, '24-case-caseworker');
+    check('a Caseworker\'s case page: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.update');
+    check('signed out now: the update, with no "Emailed"; the document shows, public', /121 Disposal withdrew/.test(await pg.textContent('.updates')) && !/Emailed/.test(await pg.textContent('.updates')) &&
+      !!(await pg.$('.on-case .doc a.doc-title')) && /Public on this page/.test(await pg.textContent('.on-case .doc')), await pg.textContent('.on-case'));
+    await pg.goto(SITE + '#/s/stop/' + ctok); await pg.waitForSelector('#view h1');
+    check('the Unsubscribe link: "You\'re unsubscribed", with the way back to subscribe again', (await pg.textContent('#view h1')) === 'You\'re unsubscribed' && /No more emails will come about Newtown waste facility\./.test(await pg.textContent('#view')) &&
+      cbook.Subscribers.data.find(r => r[2] === 'pat@example.org')[6] === 'Unsubscribed', await pg.textContent('#view'));
+    check('signed out, the case: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('#view .btn >> text=Close the case');
+    pg.once('dialog', d => d.accept());
+    await pg.click('#view .btn >> text=Close the case');
+    await pg.waitForSelector('#view .btn >> text=Reopen');
+    check('Close the case: it says it\'s closed; no Subscribe, no box to post', /This case is closed: no more updates are coming\./.test(await pg.textContent('#view > .card')) && !(await pg.$('.sub-form')) && !(await pg.$('[data-guide="case-post"]')), null);
+    await pg.goto(SITE + '#/'); await pg.waitForSelector('[data-guide="cases"]:not([hidden])');
+    check('…and on the home page, a Caseworker sees "No cases yet" with New case', /No cases yet/.test(await pg.textContent('[data-guide="cases"]')), null);
+    accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
+    check('closing: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    // The warning, for an admin: without the review sentence.
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'owner@example.org');
+    await pg.goto(SITE + '#/documents'); await pg.waitForSelector('.doc');
+    await pg.click('#view .btn >> text=Add a document'); await pg.waitForSelector('#docsheet:not([hidden])');
+    check('Add a document, for an admin: the warning, without "An admin reviews every upload…"', await pg.isVisible('#doc-warn') && await pg.isHidden('#doc-warn-review'), null);
+    await ctx.close();
     // The preview (|S9-P22), as the dev link serves it: one file, asking the backend by google.script.run.
     require('child_process').execFileSync('node', [path.join(ROOT, 'tools', 'preview.js')]);
     const before0 = posted.length, sheds0 = fetchedSheds.length;
@@ -1075,6 +1239,21 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('#signin', { state: 'hidden' });
     check('…signing in works there too: you, as an admin', /MCEW Admin · admin/.test(await pg.textContent('#who')) && posted.length === before0, await pg.textContent('#who'));
     check('the preview: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    // In the preview, a case's emails link back to the preview (?go=, |S10-P4), and that link opens the page there.
+    cbook.Cases.data.find(r => r[0] === kid)[5] = 'Following';   // reopened, in the Sheet
+    ({ pg, ctx, errs } = await open(b, false, { preview: true, go: 'c/' + kid }));
+    await pg.waitForSelector('.sub-form');
+    check('the preview opened at ?go=c/…: the case\'s page', (await pg.textContent('#view h1')) === 'Newtown waste facility', await pg.evaluate(() => location.hash));
+    await pg.fill('.sub-form input[type=email]', 'bo@example.org'); await pg.fill('.sub-form input[autocomplete=given-name]', 'Bo');
+    await pg.click('.sub-form .btn.primary'); await pg.waitForSelector('.sub-done');
+    const pmail = g.__mail[g.__mail.length - 1], ptok = (pmail.body.match(/go=s%2Fconfirm%2F([0-9a-f]{32})/) || [])[1];
+    check('…Subscribe there: its confirming email links back to the preview', pmail.to === 'bo@example.org' && !!ptok && pmail.body.indexOf(PV + '&go=s%2Fconfirm%2F' + ptok) !== -1, pmail.body);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, false, { preview: true, go: 's/confirm/' + ptok }));
+    await pg.waitForSelector('#view h1');
+    check('…and that link, in the preview: "You\'re subscribed"', (await pg.textContent('#view h1')) === 'You\'re subscribed', await pg.textContent('#view'));
+    check('the preview\'s links: no page errors', errs.length === 0, errs);
     await ctx.close();
   } catch (e) { fail++; console.log('FAIL crashed: ' + String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); }
   await b.close();

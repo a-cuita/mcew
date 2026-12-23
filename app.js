@@ -6,6 +6,7 @@
   var BODIES = { 'City Council': { abbr: 'CC', cls: 'cc', slug: 'city-council' }, 'Planning Commission': { abbr: 'PC', cls: 'pc', slug: 'planning-commission' },
     'Board of Adjustment': { abbr: 'BOA', cls: 'boa', slug: 'board-of-adjustment' } };
   var EV = { abbr: 'EV', cls: 'ev', name: 'Other events' };   // an admin's other events (|S9-P16)
+  var CS = { abbr: 'CASE', cls: 'cs' };   // a case we're following (|S10-P4)
   var REACTIONS = ['👍', '❤️', '‼️'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var state = { token: store('get', 'mcew-token') || '', me: null, meetings: null, month: null, open: {}, replyTo: {}, focus: '' };
@@ -114,6 +115,8 @@
   function isAdmin() { return !!(state.me && state.me.admin && !asMember); }
   // An archivist or an admin records a meeting's results (Dec 12, 2026); not while an admin views as a member.
   function canRecord() { return !!(state.me && (state.me.admin || state.me.archivist) && !asMember); }
+  // A Caseworker or an admin (|S10-P4, |Q1152): makes cases, puts things on them, posts their updates; not while an admin views as a member.
+  function canCase() { return !!(state.me && (state.me.admin || state.me.caseworker) && !asMember); }
   function setAsMember(on) { asMember = on; store('set', 'mcew-as-member', on ? '1' : '0'); drawWho(); route(); toast(on ? 'Viewing as a member.' : 'Back to the admin view.'); }
   function drawWho() {
     var w = $('who');
@@ -245,7 +248,9 @@
     ['session-times', 'The sessions and their times, in the meeting\'s heading'], ['meeting-notes', 'Meeting notes, in the meeting\'s heading'],
     ['speakers', 'The speaker buttons over a note'], ['add-item', 'Add an item not on the agenda, in Meeting notes'],
     ['opening-line', 'A line of the opening in the heading, like the prayer'], ['opening', 'A card of the opening, like the minutes'],
-    ['note-starter', 'A button in Meeting notes that starts a note, like the Mayor\'s message']];
+    ['note-starter', 'A button in Meeting notes that starts a note, like the Mayor\'s message'],
+    ['cases', 'Cases we\'re following, on the calendar'], ['new-case', 'New case'], ['menu-case', 'Add to a case, in ⋯'],
+    ['case-subscribe', 'Subscribe, on a case\'s page'], ['case-post', 'Posting an update, on a case\'s page'], ['case-on', 'On this case, on a case\'s page']];
   var GUIDE_ACTIONS = [['open:calendar', 'The calendar'], ['open:meeting', 'The latest meeting with an agenda'],
     ['open:item-menu', 'The first item\'s ⋯'], ['open:note-box', 'The first item\'s box for a note']];
   // A guide's page: Take the tour, then its steps to read, in order.
@@ -669,13 +674,17 @@
     }
     v.appendChild(intro);
     var cal = spotted(el('section', 'card'), 'calendar'), list = spotted(el('section', 'card'), 'coming-up');
+    // Cases we're following (|S10-U3): between the pills and Coming up, with the same rows.
+    var cs = spotted(el('section', 'card cases'), 'cases');
+    cs.hidden = true;
     // The pills, between the calendar and Coming up (|S9-U31, Dec 16): the watershed explorer (|S9-U21), the Documents library
     // for members, and a guide for each one this person may read (the Guides tab in the community Sheet).
     var foot = spotted(el('div', 'explore'), 'pills');
     foot.id = 'pills';
     drawPills(foot);
-    v.appendChild(cal); v.appendChild(foot); v.appendChild(list);
+    v.appendChild(cal); v.appendChild(foot); v.appendChild(cs); v.appendChild(list);
     cal.appendChild(el('p', 'muted', 'Loading the meetings…'));
+    api('cases').then(function (d) { drawCases(cs, d); }, function () { cs.remove(); });
     var got = state.meetings ? Promise.resolve(state.meetings) : api('meetings').then(function (d) { state.meetings = d.meetings; return d.meetings; });
     got.then(function (ms) {
       if (!state.month) {
@@ -738,6 +747,329 @@
       box.appendChild(el('h3', null, 'Recently'));
       past.forEach(function (x) { box.appendChild(meetingRow(x)); });
     }
+  }
+
+  /* ── Cases we're following (|S10-P4, round 1, Dec 23, 2026) ── */
+  // The home page's list, between the pills and Coming up: each case still followed, its latest news first. A Caseworker
+  // sees New case there; with no cases, nobody else sees the section.
+  function drawCases(box, d) {
+    box.textContent = '';
+    var can = canCase();
+    if (!d.cases.length && !can) { box.hidden = true; return; }
+    box.hidden = false;
+    box.appendChild(el('h2', null, 'Cases we\'re following'));
+    if (!d.cases.length) box.appendChild(el('p', 'muted', 'No cases yet. Press New case to start one.'));
+    d.cases.forEach(function (x) { box.appendChild(caseRow(x)); });
+    if (can) {
+      var row = el('div', 'row');
+      row.appendChild(spotted(button('New case', 'small', function () { openCaseSheet(null); }), 'new-case'));
+      box.appendChild(row);
+    }
+  }
+  function caseRow(x) {
+    var a = el('a', 'mrow');
+    a.href = '#/c/' + x.id;
+    a.appendChild(el('span', 'tag ' + CS.cls, CS.abbr));
+    var t = el('span', 'mtext');
+    t.appendChild(el('strong', null, x.title));
+    t.appendChild(el('span', 'muted', x.updates ? 'Updated ' + shortDay(iso(new Date(x.latest))) + ' · ' + x.updates + ' update' + (x.updates === 1 ? '' : 's') : 'No updates yet'));
+    a.appendChild(t);
+    return a;
+  }
+  function stamp(ms) {
+    var d = new Date(ms);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  // A case's own page: its few lines, Subscribe, its updates, what's on it; a Caseworker's tools and its subscribers.
+  function drawCase(id) {
+    var v = $('view');
+    v.textContent = '';
+    var back = el('a', 'back', '← The calendar'); back.href = '#/';
+    v.appendChild(back);
+    var head = el('section', 'card');
+    head.appendChild(el('p', 'muted', 'Loading the case…'));
+    v.appendChild(head);
+    api('case', { id: id }).then(function (d) {
+      if (d.me) { state.me = d.me; drawWho(); }
+      var c = d.case, can = canCase(), open = c.state !== 'Closed', redraw = function () { drawCase(id); };
+      head.textContent = '';
+      head.appendChild(el('span', 'tag ' + CS.cls, CS.abbr));
+      head.appendChild(el('h1', null, c.title));
+      if (!open) head.appendChild(el('p', 'doc-wait', 'This case is closed: no more updates are coming.'));
+      if (c.summary) head.appendChild(el('p', 'note', c.summary));
+      if (c.dockets.length) head.appendChild(el('p', 'muted', 'Docket number' + (c.dockets.length === 1 ? '' : 's') + ': ' + c.dockets.join(', ')));
+      if (can) {
+        var tools = el('div', 'row');
+        tools.appendChild(button('Change', 'small', function () { openCaseSheet(c); }));
+        var cl = button(open ? 'Close the case' : 'Reopen', 'small', function () {
+          if (open && !confirm('Close this case? It leaves the home page, its page stays, and no more updates can be posted. You can reopen it.')) return;
+          act(cl, open ? 'Closing…' : 'Reopening…', function () { return api('closeCase', { id: id, closed: open }); }, open ? 'Closed.' : 'Reopened.').then(redraw, function () {});
+        });
+        tools.appendChild(cl);
+        head.appendChild(tools);
+      }
+      if (open) v.appendChild(subscribeBox(c));
+      v.appendChild(updatesBox(c, can, open, redraw));
+      v.appendChild(onCaseBox(c, can, redraw));
+      if (can) v.appendChild(subscribersBox(c));
+    }, function (err) { failed(head, err); });
+  }
+  // Subscribe to updates on this case (|Q1148): no account needed. Each box says why we ask (|Q1161, your words).
+  function subscribeBox(c) {
+    var box = spotted(el('section', 'card subscribe'), 'case-subscribe');
+    box.appendChild(el('h2', null, 'Subscribe to updates on this case'));
+    box.appendChild(el('p', 'muted', 'An email each time there\'s news on this case. You don\'t need an MCEW account.'));
+    var form = el('form', 'sub-form'), err = el('p', 'err');
+    form.noValidate = true;
+    var field = function (label, type, max, why, auto) {
+      var l = el('label', null, label), i = el('input');
+      i.type = type; i.maxLength = max; if (auto) i.autocomplete = auto;
+      l.appendChild(i);
+      form.appendChild(l);
+      form.appendChild(el('p', 'hint why', why));
+      return i;
+    };
+    var email = field('Email', 'email', 120, 'For this case\'s updates, and to contact you about it. Nothing else.', 'email');
+    var first = field('First name', 'text', 40, 'So our emails can greet you by name.', 'given-name');
+    var last = field('Last name (optional)', 'text', 40, 'Only its first letter shows to the people running this case.', 'family-name');
+    var zip = field('Zip code (optional)', 'text', 5, 'To map where interest in this case comes from.', 'postal-code');
+    zip.inputMode = 'numeric';
+    form.appendChild(err);
+    var go = button('Subscribe', 'primary', function () {});
+    go.type = 'submit';
+    var row = el('div', 'row'); row.appendChild(go); form.appendChild(row);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      err.textContent = '';
+      act(go, 'Subscribing…', function () { return api('subscribe', { id: c.id, email: email.value, first: first.value, last: last.value, zip: zip.value }); }).then(function () {
+        form.remove();
+        box.appendChild(el('p', 'sub-done', 'Check your email: tap the link in it to confirm, and you\'re subscribed.'));
+      }, function (x) { err.textContent = x.message; });
+    });
+    box.appendChild(form);
+    return box;
+  }
+  // Its updates, newest first. A Caseworker writes one here, with Email the subscribers ticked and how many it reaches.
+  function updatesBox(c, can, open, redraw) {
+    var box = el('section', 'card updates');
+    box.appendChild(el('h2', null, 'Updates'));
+    if (can && open) {
+      var comp = spotted(el('div', 'composer case-composer'), 'case-post'), ta = el('textarea'), n = c.subscribers ? c.subscribers.subscribed : 0;
+      ta.rows = 3; ta.maxLength = 3000; ta.placeholder = 'What\'s new on this case'; ta.setAttribute('aria-label', 'The update');
+      var lab = el('label', 'check'), tick = el('input');
+      tick.type = 'checkbox'; tick.checked = true;
+      lab.appendChild(tick); lab.appendChild(document.createTextNode(' Email the subscribers (' + n + ')'));
+      var post = button('Post', 'small primary', function () {
+        var text = ta.value;
+        act(post, 'Posting…', function () { return api('postUpdate', { id: c.id, text: text, email: tick.checked }); }, function (d) {
+          return d.stopped || (d.meant ? 'Posted, and emailed to ' + d.sent + ' of ' + d.meant + '.' : 'Posted.');
+        }).then(redraw, function () {});
+      });
+      comp.appendChild(ta); comp.appendChild(lab);
+      var pr = el('div', 'row'); pr.appendChild(post); comp.appendChild(pr);
+      box.appendChild(comp);
+    }
+    if (!c.updates.length) box.appendChild(el('p', 'muted', 'No updates yet.'));
+    c.updates.forEach(function (u, i) {
+      var r = el('div', 'update');
+      r.appendChild(el('p', 'when', stamp(u.at)));
+      r.appendChild(el('p', 'note', u.text));
+      if (can) {
+        var said = u.emailed ? 'Emailed to ' + u.sent + ' of ' + u.meant + (u.by ? ' · posted by ' + u.by : '') : 'Not emailed' + (u.by ? ' · posted by ' + u.by : '');
+        r.appendChild(el('p', 'muted', said));
+        if (i === 0 && u.emailed && u.sent < u.meant) {
+          var rest = button('Send the rest', 'small', function () {
+            act(rest, 'Sending…', function () { return api('sendRest', { id: c.id }); }, function (d) { return d.stopped || 'Sent: ' + d.sent + ' of ' + d.meant + '.'; }).then(redraw, function () {});
+          });
+          var rr = el('div', 'row'); rr.appendChild(rest); r.appendChild(rr);
+        }
+      }
+      box.appendChild(r);
+    });
+    return box;
+  }
+  // What's on the case, by date: agenda items (with their meetings and results) and events; then its documents.
+  function onCaseBox(c, can, redraw) {
+    var box = spotted(el('section', 'card on-case'), 'case-on');
+    box.appendChild(el('h2', null, 'On this case'));
+    if (!c.dated.length && !c.docs.length && !c.docsHidden) box.appendChild(el('p', 'muted', can ? 'Nothing yet. Use Add to a case in an agenda item\'s ⋯, on an event\'s page, or on a document.' : 'Nothing yet.'));
+    var takeOff = function (t, b) {
+      if (!confirm('Take this off the case?')) return;
+      act(b, 'Taking off…', function () { return api('untagCase', { id: c.id, target: t }); }, 'Taken off.').then(redraw, function () {});
+    };
+    c.dated.forEach(function (x) {
+      var wrap = el('div', 'on-row'), a = el('a', 'mrow');
+      if (x.kind === 'item') {
+        var b = BODIES[x.body];
+        a.href = itemHref({ date: x.date, body: x.body, key: x.key });
+        a.appendChild(el('span', 'tag ' + (b ? b.cls : ''), b ? b.abbr : x.body));
+        var t = el('span', 'mtext');
+        t.appendChild(el('strong', null, shortDay(x.date) + ' · Item ' + x.item + (x.caseId ? ' · ' + x.caseId : '')));
+        if (x.subject) t.appendChild(el('span', 'muted', x.subject));
+        if (x.outcome) t.appendChild(el('span', 'on-result', x.outcome + (x.vote ? ' · ' + x.vote : '')));
+        a.appendChild(t);
+      } else {
+        a.href = '#/e/' + x.id;
+        a.appendChild(el('span', 'tag ' + EV.cls, EV.abbr));
+        var te = el('span', 'mtext');
+        te.appendChild(el('strong', null, x.title));
+        te.appendChild(el('span', 'muted', [shortDay(x.date), x.time ? clock(x.time) : '', x.place].filter(Boolean).join(' · ')));
+        a.appendChild(te);
+      }
+      wrap.appendChild(a);
+      if (can) {
+        var off = button('Take off', 'small link', function () { takeOff(x.target, off); });
+        if (x.auto) off.title = 'On this case by its docket number';
+        wrap.appendChild(off);
+      }
+      box.appendChild(wrap);
+    });
+    if (c.docs.length || c.docsHidden) box.appendChild(el('h3', 'docs-head', 'Documents'));
+    c.docs.forEach(function (x) {
+      var r = el('div', 'doc'), body = el('div', 'doc-body');
+      r.appendChild(docThumb(x));
+      r.appendChild(body);
+      var t = el('a', 'doc-title', x.title); t.href = x.url; t.target = '_blank'; t.rel = 'noopener';
+      body.appendChild(t);
+      body.appendChild(el('p', 'muted doc-meta', [kindOf(x.name), sizeOf(x.size), 'shared by ' + x.by].join(' · ')));
+      if (x.note) body.appendChild(el('p', 'doc-note', x.note));
+      if (can) {
+        var acts = el('div', 'c-acts');
+        // Public on this page (|Q1155): anyone opening the case sees it; elsewhere, members only, as always.
+        var pub = button(x.public ? 'Public on this page: on' : 'Public on this page: off', 'small toggle' + (x.public ? ' on' : ''), function () {
+          act(pub, 'Saving…', function () { return api('docPublic', { id: c.id, doc: x.id, on: !x.public }); }, x.public ? 'Members only now.' : 'Public on this page now.').then(redraw, function () {});
+        });
+        pub.setAttribute('aria-pressed', x.public ? 'true' : 'false');
+        acts.appendChild(pub);
+        var off = button('Take off', 'small link', function () { takeOff(x.target, off); });
+        acts.appendChild(off);
+        body.appendChild(acts);
+      } else if (x.public && !state.token) body.appendChild(el('p', 'muted doc-meta', 'Public on this page'));
+      box.appendChild(r);
+    });
+    if (c.docsHidden) {
+      var p = el('p', 'muted', c.docsHidden + ' document' + (c.docsHidden === 1 ? '' : 's') + ' on this case for members. ');
+      var si = button('Sign in to see ' + (c.docsHidden === 1 ? 'it' : 'them'), 'small link', function () { openSignIn(); });
+      p.appendChild(si);
+      box.appendChild(p);
+    }
+    return box;
+  }
+  // A Caseworker's view of who's subscribed (|Q1157): first name and last initial, zip code, and a count by zip code.
+  function subscribersBox(c) {
+    var s = c.subscribers, box = el('section', 'card subscribers');
+    box.appendChild(el('h2', null, 'Subscribers'));
+    box.appendChild(el('p', 'muted', s.subscribed + ' subscribed' + (s.waiting ? ' · ' + s.waiting + ' waiting to confirm' : '')));
+    if (s.byZip.length) {
+      var chips = el('div', 'chips');
+      s.byZip.forEach(function (z) { chips.appendChild(el('span', 'place', z.zip + ': ' + z.n)); });
+      box.appendChild(chips);
+    }
+    if (s.list.length) {
+      var ul = el('ul', 'sub-list');
+      s.list.forEach(function (x) { ul.appendChild(el('li', null, x.name + (x.zip ? ' · ' + x.zip : ''))); });
+      box.appendChild(ul);
+    }
+    box.appendChild(el('p', 'hint', 'Their emails are in the community Sheet\'s Subscribers tab, for the admins.'));
+    return box;
+  }
+  // The confirm link and the Unsubscribe link from an email: one tap, then what it did.
+  function drawSubLink(kind, tok) {
+    var v = $('view');
+    v.textContent = '';
+    var c = el('section', 'card');
+    c.appendChild(el('p', 'muted', kind === 'confirm' ? 'Confirming…' : 'Unsubscribing…'));
+    v.appendChild(c);
+    api(kind === 'confirm' ? 'confirmSub' : 'unsubscribe', { sub: tok }).then(function (d) {
+      c.textContent = '';
+      c.appendChild(el('span', 'tag ' + CS.cls, CS.abbr));
+      c.appendChild(el('h1', null, kind === 'confirm' ? 'You\'re subscribed' : 'You\'re unsubscribed'));
+      c.appendChild(el('p', null, kind === 'confirm' ? 'You\'ll get an email each time there\'s news on ' + d.title + '.' : 'No more emails will come about ' + d.title + '.'));
+      var a = el('a', 'btn small', kind === 'confirm' ? 'Go to the case' : 'Go to the case, to subscribe again'); a.href = '#/c/' + d.id;
+      var row = el('div', 'row'); row.appendChild(a); c.appendChild(row);
+    }, function (err) { failed(c, err); });
+  }
+  // Add to a case (|S10-P4): from an item's ⋯, an event's page or a document. Each case still followed, with Add or Take off.
+  var chooser = null;
+  function openCaseChooser(target, label) {
+    if (!chooser) {
+      chooser = el('div', 'scrim'); chooser.id = 'casechooser';
+      var sh = el('div', 'sheet'), hd = el('div', 'sheet-head');
+      sh.setAttribute('role', 'dialog');
+      hd.appendChild(el('h2', null, 'Add to a case'));
+      var x = el('button', 'x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.title = 'Close';
+      x.addEventListener('click', function () { chooser.hidden = true; });
+      hd.appendChild(x); sh.appendChild(hd);
+      sh.appendChild(el('p', 'muted cc-what'));
+      sh.appendChild(el('div', 'cc-list'));
+      chooser.appendChild(sh);
+      chooser.addEventListener('click', function (e) { if (e.target === chooser) chooser.hidden = true; });
+      document.body.appendChild(chooser);
+    }
+    var list = chooser.querySelector('.cc-list');
+    chooser.querySelector('.cc-what').textContent = label;
+    list.textContent = '';
+    list.appendChild(el('p', 'muted', 'Loading the cases…'));
+    chooser.hidden = false;
+    var draw = function () {
+      api('cases', { target: target }).then(function (d) {
+        list.textContent = '';
+        if (!d.cases.length) list.appendChild(el('p', 'muted', 'No cases yet.'));
+        d.cases.forEach(function (c) {
+          var r = el('div', 'cc-row');
+          r.appendChild(el('span', 'cc-title', (c.on ? '✓ ' : '') + c.title));
+          var b = button(c.on ? 'Take off' : 'Add', 'small' + (c.on ? '' : ' primary'), function () {
+            act(b, c.on ? 'Taking off…' : 'Adding…', function () { return api(c.on ? 'untagCase' : 'tagCase', { id: c.id, target: target }); }, c.on ? 'Taken off ' + c.title + '.' : 'Added to ' + c.title + '.').then(draw, function () {});
+          });
+          r.appendChild(b);
+          list.appendChild(r);
+        });
+        var row = el('div', 'row');
+        row.appendChild(button('New case', 'small', function () { chooser.hidden = true; openCaseSheet(null); }));
+        list.appendChild(row);
+      }, function (err) { failed(list, err); });
+    };
+    draw();
+  }
+  // New case, or Change: a title, a few lines, its docket numbers.
+  var caseSheet = null;
+  function openCaseSheet(c) {
+    if (!caseSheet) {
+      caseSheet = el('div', 'scrim'); caseSheet.id = 'casesheet';
+      var f = el('form', 'sheet'); f.noValidate = true;
+      var hd = el('div', 'sheet-head');
+      hd.appendChild(el('h2', 'cs-head'));
+      var x = el('button', 'x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.title = 'Close';
+      x.addEventListener('click', function () { caseSheet.hidden = true; });
+      hd.appendChild(x); f.appendChild(hd);
+      var lt = el('label', null, 'Title'), ti = el('input', 'cs-title'); ti.maxLength = 120; lt.appendChild(ti); f.appendChild(lt);
+      var ls = el('label', null, 'A few lines on what it is'), su = el('textarea', 'cs-summary'); su.rows = 4; su.maxLength = 1500; ls.appendChild(su); f.appendChild(ls);
+      var ld = el('label', null, 'Docket numbers (optional)'), dk = el('input', 'cs-dockets'); dk.placeholder = 'BD-2026-070, BD-2026-071'; ld.appendChild(dk); f.appendChild(ld);
+      f.appendChild(el('p', 'hint', 'Separate them with commas. An agenda item with one of them shows on the case by itself.'));
+      f.appendChild(el('p', 'err cs-err'));
+      var row = el('div', 'row'), save = button('Save', 'primary', function () {}); save.type = 'submit';
+      row.appendChild(save); row.appendChild(button('Cancel', '', function () { caseSheet.hidden = true; }));
+      f.appendChild(row);
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var id = caseSheet.dataset.id || '';
+        caseSheet.querySelector('.cs-err').textContent = '';
+        act(save, 'Saving…', function () { return api('saveCase', { id: id, title: ti.value, summary: su.value, dockets: dk.value }); }, id ? 'Saved.' : 'Case made.').then(function (d) {
+          caseSheet.hidden = true;
+          if (location.hash === '#/c/' + d.id) route(); else location.hash = '#/c/' + d.id;
+        }, function (err) { caseSheet.querySelector('.cs-err').textContent = err.message; });
+      });
+      caseSheet.appendChild(f);
+      caseSheet.addEventListener('click', function (e) { if (e.target === caseSheet) caseSheet.hidden = true; });
+      document.body.appendChild(caseSheet);
+    }
+    caseSheet.dataset.id = c ? c.id : '';
+    caseSheet.querySelector('.cs-head').textContent = c ? 'Change the case' : 'New case';
+    caseSheet.querySelector('.cs-title').value = c ? c.title : '';
+    caseSheet.querySelector('.cs-summary').value = c ? c.summary : '';
+    caseSheet.querySelector('.cs-dockets').value = c ? c.dockets.join(', ') : '';
+    caseSheet.querySelector('.cs-err').textContent = '';
+    caseSheet.hidden = false;
   }
 
   /* ── A meeting: its agenda, item by item ── */
@@ -973,6 +1305,8 @@
     // In the card's corner (|S9-U31, Dec 16): 🗺️, for everyone once a pin is approved and for an admin always, right on the card
     // so nobody has to find it in a menu; then ⋯, for an archivist or an admin, with Record result and Report live (your |C1350, Dec 12).
     var recorder = canRecord() && !/^ev\|/.test(it.key);
+    // A Caseworker's Add to a case (|S10-P4), in the same ⋯: on an agenda item, not on the meeting's own.
+    var caser = canCase() && !it.own && !/^ev\|/.test(it.key);
     var live = Array.isArray(it.live) ? liveBox(it) : null;
     var tools = el('span', 'item-tools');
     if (!it.own && (it.pin === 'Approved' || isAdmin())) {
@@ -980,7 +1314,7 @@
       mapLabel(it);
       tools.appendChild(it.mapBtn);
     }
-    if (recorder) {
+    if (recorder || caser) {
       // A drop-down from the ⋯ in the card's corner (your |C1372, |C1376, Dec 12), closed by a tap elsewhere or Escape.
       var anchor = el('span', 'menu-anchor'), menu = el('div', 'menu'); menu.hidden = true;
       menu.setAttribute('role', 'menu');
@@ -993,8 +1327,11 @@
           rb.textContent = it.recorded ? 'Change result' : 'Record result';
         });
       }), 'menu-result');
-      if (!/\|meeting$/.test(it.key)) menu.appendChild(rb);   // the meeting's own notes have no result
-      if (live) menu.appendChild(sp(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
+      if (recorder && !/\|meeting$/.test(it.key)) menu.appendChild(rb);   // the meeting's own notes have no result
+      if (recorder && live) menu.appendChild(sp(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
+      if (caser) menu.appendChild(spotted(button('Add to a case', 'small', function () {
+        closeMenu(); openCaseChooser('item:' + it.key, (it.item ? 'Item ' + it.item : 'This item') + (it.caseId ? ' · ' + it.caseId : '') + (it.subject ? ': ' + it.subject : ''));
+      }), 'menu-case'));
       [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
       var more = spotted(button('⋯', 'small more', function () {
         var open = menu.hidden;
@@ -1067,7 +1404,12 @@
       if (e.place) c.appendChild(el('p', 'muted', e.place));
       if (e.note) c.appendChild(el('p', 'note', e.note));
       if (e.link) { var l = el('a', 'src', 'More about it'); l.href = e.link; l.target = '_blank'; l.rel = 'noopener'; c.appendChild(l); }
-      if (isAdmin()) { var row = el('div', 'row'); row.appendChild(button('Change', 'small', function () { openEntry(e); })); c.appendChild(row); }
+      if (isAdmin() || canCase()) {
+        var row = el('div', 'row');
+        if (isAdmin()) row.appendChild(button('Change', 'small', function () { openEntry(e); }));
+        if (canCase()) row.appendChild(button('Add to a case', 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
+        c.appendChild(row);
+      }
       if (focus) { state.open[e.key] = true; state.focus = focus; }
       talk(c, e.key, e.reactions, e.comments);
     }, function (err) { failed(c, err); });
@@ -1547,15 +1889,17 @@
       }
     }
     if (x.state === 'Waiting') body.appendChild(el('p', 'doc-wait', x.mine && !admin ? 'Waiting for an admin to approve it: only you and the admins can see it.' : 'Waiting for approval'));
-    if (admin || (x.mine && x.state === 'Waiting')) {
+    var onCase = canCase() && x.state === 'Approved';   // a Caseworker's Add to a case (|S10-P4)
+    if (admin || (x.mine && x.state === 'Waiting') || onCase) {
       var acts = el('div', 'c-acts');
+      if (onCase) acts.appendChild(button('Add to a case', 'small link', function () { openCaseChooser('doc:' + x.id, x.title); }));
       if (admin) acts.appendChild(button(x.state === 'Waiting' ? 'Approve…' : 'Places', 'small link', function () { openDocSheet({ mode: 'edit', doc: x }, redraw); }));
       // Remove, for an admin and for a member's own while it waits (|S0-U21: plain, formal words on buttons).
       var rm = button('Remove', 'small link', function () {
         if (!confirm(admin ? 'Remove this document from the site? Its file moves to Removed in Drive; nothing is deleted.' : 'Remove this document?')) return;
         act(rm, 'Removing…', function () { return api('removeDoc', { id: x.id }); }, admin ? 'Removed from the site.' : 'Removed.').then(redraw, function () {});
       });
-      acts.appendChild(rm);
+      if (admin || (x.mine && x.state === 'Waiting')) acts.appendChild(rm);
       body.appendChild(acts);
     }
     return r;
@@ -1579,10 +1923,13 @@
     ds.places = (o.doc ? o.doc.places : o.places || []).slice();
     var share = o.mode === 'share', admin = !!(state.me && state.me.admin);   // the real role: an admin's own shows at once
     $('doc-head').textContent = share ? 'Add a document' : o.mode === 'stray' ? 'Add it from Drive' : 'The document';
-    $('doc-say').textContent = share ? (admin ? 'As an admin, yours shows at once.' : 'An admin looks at it before others see it.') :
+    $('doc-say').textContent = share ? (admin ? 'As an admin, yours shows at once.' : '') :   // a member's: the warning below says an admin reviews it (|Q1160)
       o.mode === 'stray' ? o.stray.name + ' (' + sizeOf(o.stray.size) + '), from Waiting for approval in Drive. Adding it approves it.' :
       o.doc.name + ' · ' + sizeOf(o.doc.size) + ' · shared by ' + o.doc.by + (o.doc.state === 'Waiting' ? ' · waiting for approval' : '');
     $('doc-file-row').hidden = !share; $('doc-limit').hidden = !share; $('doc-file').value = '';
+    // Said plainly and loudly on every Add a document (|Q1160, your words): anyone with the link can open it, and an admin reviews it first.
+    $('doc-warn').hidden = !share;
+    $('doc-warn-review').hidden = admin;
     $('doc-title').value = o.doc ? o.doc.title : o.stray ? o.stray.name.replace(/\.[A-Za-z0-9]+$/, '') : '';
     $('doc-note').value = o.doc ? o.doc.note : '';
     $('doc-go').textContent = share ? 'Share' : o.mode === 'stray' ? 'Add and approve' : 'Save';
@@ -2119,8 +2466,11 @@
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
     var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
     var gd = /^#\/guide\/([^/]+)\/?$/.exec(location.hash), guide = null;
+    var cm = /^#\/c\/(K[0-9a-f]{10})\/?$/.exec(location.hash), sl = /^#\/s\/(confirm|stop)\/([0-9a-f]{32})\/?$/.exec(location.hash);
     if (gd) { try { guide = decodeURIComponent(gd[1]); } catch (e) { guide = null; } }
-    if (guide) drawGuide(guide);
+    if (cm) drawCase(cm[1]);
+    else if (sl) drawSubLink(sl[1], sl[2]);
+    else if (guide) drawGuide(guide);
     else if (/^#\/agenda\/?$/.test(location.hash)) drawReader();
     else if (/^#\/documents\/?$/.test(location.hash)) drawLibrary();
     else if (/^#\/319\/?$/.test(location.hash)) draw319();
@@ -2130,6 +2480,11 @@
     else drawCalendar();
   }
   window.addEventListener('hashchange', route);
+  // The preview opened from an email's link (?go=…, |S10-P4): the dev link's address is outside the page, so ask for it.
+  if (preview() && google.script.url && google.script.url.getLocation) google.script.url.getLocation(function (loc) {
+    var go = loc && loc.parameter && loc.parameter.go;
+    if (go && /^(c\/K[0-9a-f]{10}|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
+  });
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
   // The real role: an admin's or archivist's page drawn again, unless the meeting's own answer already told it
@@ -2137,7 +2492,7 @@
   if (state.token) api('me').then(function (d) {
     var was = state.me;
     state.me = d.me; state.guides = d.guides || []; if (!d.me) signedOut(); drawWho();
-    if (d.me && (d.me.admin || d.me.archivist) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist)) route();
+    if (d.me && (d.me.admin || d.me.archivist || d.me.caseworker) && !(was && was.admin === d.me.admin && was.archivist === d.me.archivist && was.caseworker === d.me.caseworker)) route();
     else if (/^#\/guide\//.test(location.hash)) route();   // a guide opened from a link waits for this answer
     else if ($('pills')) drawPills($('pills'));          // the guides' pills, once it's known which this person reads
     autoTour();

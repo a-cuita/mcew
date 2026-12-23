@@ -58,7 +58,19 @@ var TAB = {
   // Mayor's message, |Q1076 (a)); Left out (the pledge, |Q1074 (a)). Blank: by its name, or a Card.
   setup: { name: 'Meeting setup', head: ['Body', 'Kind', 'Label', 'Note', 'Order', 'Time', 'Kept as'] },
   // When each session was called to order and adjourned (|S9-P30, |Q1064 (a)): an archivist's taps. Meeting is date|body.
-  times: { name: 'Meeting times', head: ['Meeting', 'Session', 'Called to order', 'Adjourned', 'By', 'At'] }
+  times: { name: 'Meeting times', head: ['Meeting', 'Session', 'Called to order', 'Adjourned', 'By', 'At'] },
+  // Cases we're following (|S10-P4, Dec 23, 2026), kept by Cases.js. A case: its few lines, its docket numbers (agenda items
+  // with one of them show on it by themselves), and State Following or Closed. Kind is Case (Grant comes in round 2).
+  cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated'] },
+  // A case's updates, newest last. Emailed: whether it went to the subscribers; Sent of Meant: how many it reached.
+  caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant'] },
+  // What's tagged to a case: item:<an agenda item's key>, ev:<an event's id> or doc:<a document's id>. Public: a document
+  // anyone may open from that case's page. Removed: taken off (for an item that its docket number brought, kept off).
+  caseLinks: { name: 'Case links', head: ['Case ID', 'Target', 'Public', 'Removed', 'By', 'At'] },
+  // Who gets a case's updates by email, with no MCEW account (|Q1148): Waiting until they tap Confirm (|Q1154), then
+  // Subscribed, or Unsubscribed. Token: in their confirm and unsubscribe links. Via: Site, or Preview (links go back there).
+  subscribers: { name: 'Subscribers', head: ['Subscriber ID', 'Case ID', 'Email', 'First name', 'Last name', 'Zip code', 'State', 'Token', 'Via',
+    'Asked', 'Confirmed', 'Ended', 'Last sent'] }
 };
 // The Meeting setup tab's first rows, roles only: the councilors' names are yours to add, one row each.
 TAB.setup.seed = [
@@ -160,14 +172,18 @@ function doGet(e) {
 }
 function doPost(e) {
   var json = e && e.postData ? e.postData.contents : '{}';
-  return out_(handle_(json));
+  return out_(handle_(json, 'Site'));
 }
+// Where this request came from: Site (doPost), or Preview (apiRun). A link in an email goes back to the same (|S10-P4).
+var via_ = 'Site';
 // One request, as JSON text, to its answer: {ok, data}, or {ok:false, error, code}. The site sends it by doPost;
-// the preview by google.script.run, through apiRun.
-function handle_(json) {
+// the preview by google.script.run, through apiRun. Cases.js's own requests are in CASE_ACTIONS.
+function handle_(json, via) {
   var req;
+  via_ = via === 'Preview' ? 'Preview' : 'Site';
   try { req = JSON.parse(json); } catch (err) { return { ok: false, error: 'That request wasn\'t readable.' }; }
-  var fn = ACTIONS[String(req && req.action || '')];
+  var name = String(req && req.action || '');
+  var fn = ACTIONS[name] || (typeof CASE_ACTIONS !== 'undefined' && CASE_ACTIONS.hasOwnProperty(name) ? CASE_ACTIONS[name] : null);
   if (!fn) return { ok: false, error: 'Unknown request.' };
   try { return { ok: true, data: fn(req) }; }
   catch (err) { return { ok: false, error: String(err.message || err), code: err.code || '' }; }
@@ -185,7 +201,7 @@ function preview_() {
   return page.setTitle('MCEW · Preview').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 // The preview's way in: the same requests as doPost, sent by google.script.run, answered as JSON text.
-function apiRun(json) { return JSON.stringify(handle_(String(json || '{}'))); }
+function apiRun(json) { return JSON.stringify(handle_(String(json || '{}'), 'Preview')); }
 
 var ACTIONS = {
   meetings: meetings_,
@@ -407,7 +423,7 @@ function addAgenda_(req) {
 // An admin's "Bring in from the tracker" (|S9-P32): what's been added to the tracker since the copy.
 function agendaFromTracker_(req) {
   var a = accountOf_(req.token, true);
-  if (a.Role !== 'Admin') throw new Error('Only an admin can bring in from the tracker.');
+  if (!isAdmin_(a)) throw new Error('Only an admin can bring in from the tracker.');
   if (!local_().TRACKER_SHEET_ID) throw new Error('The site isn\'t set to read the tracker.');
   return withLock_(function () { return { added: fromTracker_(a['Account ID']) }; });
 }
@@ -507,7 +523,7 @@ function time_(v) {
 }
 function adminOf_(req, what) {
   var a = accountOf_(req.token, true);
-  if (a.Role !== 'Admin') throw new Error('Only an admin can ' + what + '.');
+  if (!isAdmin_(a)) throw new Error('Only an admin can ' + what + '.');
   return a;
 }
 // One event, with its reactions, for its own page.
@@ -566,9 +582,16 @@ function accountOf_(token, need) {
   if (Date.now() - ms_(s['Last used']) > 36e5) set_(TAB.sessions, s._row, 'Last used', new Date());
   return a;
 }
-function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: a.Role === 'Admin', archivist: a.Role === 'Archivist' } : null; }
-// An archivist (Role "Archivist" in the Accounts tab) or an admin: records results, and comments with no hourly limit (Dec 12, 2026).
-function recorder_(a) { return !!a && (a.Role === 'Admin' || a.Role === 'Archivist'); }
+function meOut_(a) { return a ? { id: a['Account ID'], name: a.Name, admin: isAdmin_(a), archivist: hasRole_(a, 'archivist'), caseworker: hasRole_(a, 'caseworker') } : null; }
+// A person's roles (|S10-P4, |Q1156 (a)): the Accounts tab's Role cell holds one or several, with commas, as
+// "Archivist, Caseworker", in any order and any case. Blank, or Member: a member.
+function rolesOf_(a) { return a ? String(a.Role || '').split(',').map(function (r) { return r.trim().toLowerCase(); }).filter(Boolean) : []; }
+function hasRole_(a, role) { return rolesOf_(a).indexOf(role) !== -1; }
+function isAdmin_(a) { return hasRole_(a, 'admin'); }
+// An archivist or an admin: records results, and comments with no hourly limit (Dec 12, 2026).
+function recorder_(a) { return isAdmin_(a) || hasRole_(a, 'archivist'); }
+// A Caseworker or an admin (|S10-P4, |Q1152): makes and closes cases, tags things to them, posts their updates and emails them.
+function caseworker_(a) { return isAdmin_(a) || hasRole_(a, 'caseworker'); }
 function emailOf_(v) {
   var e = String(v || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 120) throw new Error('That doesn\'t look like an email address.');
@@ -636,7 +659,7 @@ function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a)
 function guidesFor_(a) {
   if (!a) return [];
   guideAdds_();
-  var sees = { member: true, archivist: recorder_(a), admin: a.Role === 'Admin' }, by = {}, order = [];
+  var sees = { member: true, archivist: recorder_(a), admin: isAdmin_(a), caseworker: caseworker_(a) }, by = {}, order = [];
   rows_(TAB.guides).forEach(function (r) {
     var name = String(r.Guide).trim(), who = String(r.Who || 'Member').trim().toLowerCase(), text = String(r.Text || '').trim();
     if (!name || !sees[who] || !(String(r.Heading || '').trim() || text)) return;
@@ -714,7 +737,7 @@ function meeting_(req) {
   var items = docket_().filter(function (it) { return it.date === date && it.body === body; });
   var entry = events_().filter(function (e) { return e.kind === body && e.date === date; })[0];
   if (!items.length && !entry) throw new Error('There\'s no ' + body + ' meeting on ' + date + ' on the docket.');
-  var me = accountOf_(req.token, false), comments = rows_(TAB.comments), reactions = rows_(TAB.reactions), admin = !!(me && me.Role === 'Admin');
+  var me = accountOf_(req.token, false), comments = rows_(TAB.comments), reactions = rows_(TAB.reactions), admin = isAdmin_(me);
   var pins = {};
   rows_(TAB.places).forEach(function (p) { if (p.State === 'Approved' || (admin && p.State === 'Draft')) pins[p.Item] = p.State; });
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
@@ -767,7 +790,7 @@ function results_() {
 
 // Each item's notes, oldest first, for a member; mine: an archivist's own to change (or any, for an admin).
 function live_(me) {
-  var out = {}, names = null, admin = me.Role === 'Admin';
+  var out = {}, names = null, admin = isAdmin_(me);
   rows_(TAB.live).forEach(function (r) {
     if (isTrue_(r.Removed) || !r.Text) return;
     names = names || names_();
@@ -805,7 +828,7 @@ function addLive_(req) {
 function liveMine_(req) {
   var a = accountOf_(req.token, true), n = liveNote_(String(req.id || ''));
   if (!n) throw new Error('That note isn\'t there now.');
-  if (a.Role !== 'Admin' && !(recorder_(a) && n['Account ID'] === a['Account ID'])) throw new Error('Only its writer or an admin can change a note.');
+  if (!isAdmin_(a) && !(recorder_(a) && n['Account ID'] === a['Account ID'])) throw new Error('Only its writer or an admin can change a note.');
   return { a: a, n: n };
 }
 function editLive_(req) {
@@ -871,7 +894,7 @@ function tally_(reactions, target, me) {
 function thread_(req) {
   var me = accountOf_(req.token, false);
   if (!me) { var out = new Error('Sign in to read the comments.'); out.code = 'signed-out'; throw out; }
-  var it = itemByKey_(String(req.item || '')), admin = me.Role === 'Admin';
+  var it = itemByKey_(String(req.item || '')), admin = isAdmin_(me);
   var names = {};
   rows_(TAB.accounts).forEach(function (a) { names[a['Account ID']] = a.Name; });
   var reactions = rows_(TAB.reactions);
@@ -948,7 +971,7 @@ function report_(req) {
 // The admins: the emails in the settings, and any account made an admin in the Sheet.
 function adminEmails_() {
   var out = (local_().ADMIN_EMAILS || []).map(function (x) { return String(x).trim().toLowerCase(); }).filter(Boolean);
-  rows_(TAB.accounts).forEach(function (x) { var e = String(x.Email).toLowerCase(); if (x.Role === 'Admin' && x.State !== 'Blocked' && out.indexOf(e) === -1) out.push(e); });
+  rows_(TAB.accounts).forEach(function (x) { var e = String(x.Email).toLowerCase(); if (isAdmin_(x) && x.State !== 'Blocked' && out.indexOf(e) === -1) out.push(e); });
   return out;
 }
 // Where a comment is on the page: its meeting, its item opened, and the comment shown.
@@ -985,7 +1008,7 @@ function tellAdmins_(by, c, why, count) {
 // site's link and the admin's note. Signing in stays open to anyone, as before.
 function invite_(req) {
   var a = accountOf_(req.token, true);
-  if (a.Role !== 'Admin') throw new Error('Only an admin can invite people.');
+  if (!isAdmin_(a)) throw new Error('Only an admin can invite people.');
   var list = String(req.emails || '').split(/[\s,;]+/).filter(Boolean), bad = [], emails = [];
   list.forEach(function (x) {
     try { var e = emailOf_(x); if (emails.indexOf(e) === -1) emails.push(e); } catch (err) { bad.push(x); }
@@ -1017,7 +1040,7 @@ function invite_(req) {
 // An admin hides a comment, or shows it again. Its text stays in the Sheet.
 function hide_(req) {
   var a = accountOf_(req.token, true);
-  if (a.Role !== 'Admin') throw new Error('Only an admin can hide a comment.');
+  if (!isAdmin_(a)) throw new Error('Only an admin can hide a comment.');
   return withLock_(function () {
     var c = rows_(TAB.comments).filter(function (x) { return x['Comment ID'] === String(req.commentId || ''); })[0];
     if (!c) throw new Error('That comment isn\'t here now.');
@@ -1034,7 +1057,7 @@ function placeRow_(key) { return rows_(TAB.places).filter(function (p) { return 
 // An item's place. Everyone gets the approved pin, or none. An admin also gets a pin not yet approved, and a
 // suggestion found from the item's address the first time an admin opens it; a suggestion is never public.
 function place_(req) {
-  var it = itemByKey_(String(req.item || '')), me = accountOf_(req.token, false), admin = !!(me && me.Role === 'Admin');
+  var it = itemByKey_(String(req.item || '')), me = accountOf_(req.token, false), admin = isAdmin_(me);
   if (/^ev\|/.test(it.key)) throw new Error('An event\'s place is in its own words.');
   var p = placeRow_(it.key);
   if (admin && (!p || num_(p['Suggested lat']) === null) && !(p && p['Suggested from'])) p = suggest_(it, p);
@@ -1149,7 +1172,7 @@ function docFolder_(which) {
 }
 function docRow_(id) { return rows_(TAB.documents).filter(function (d) { return d['Doc ID'] === id; })[0] || null; }
 function docOut_(d, me, names, via) {
-  var approved = d.State === 'Approved', admin = me.Role === 'Admin';
+  var approved = d.State === 'Approved', admin = isAdmin_(me);
   return { id: d['Doc ID'], title: String(d.Title), note: String(d.Note || ''), places: placesOf_(d.Places), state: String(d.State),
     name: String(d['File name']), type: String(d.Type), size: Number(d.Size) || 0, by: names[d.By] || 'Someone', at: ms_(d.At),
     mine: d.By === me['Account ID'], via: via || '',
@@ -1177,7 +1200,7 @@ function items_(req) {
 // waiting for approval only to its sharer and to admins. An item's list takes in its watershed's documents.
 // For all, an admin also gets the files sitting in Waiting for approval that aren't on the site yet.
 function docs_(req) {
-  var me = accountOf_(req.token, true), admin = me.Role === 'Admin', place = String(req.place || 'all'), names = names_();
+  var me = accountOf_(req.token, true), admin = isAdmin_(me), place = String(req.place || 'all'), names = names_();
   var rows = rows_(TAB.documents).filter(function (d) { return d.State === 'Approved' || (d.State === 'Waiting' && (admin || d.By === me['Account ID'])); });
   var shed = '';
   if (/^item:/.test(place)) { var s = itemSheds_()[place.slice(5)]; shed = s ? 'shed:' + s : ''; }
@@ -1205,7 +1228,7 @@ function strays_() {
 }
 // A member shares a file: into Waiting for approval, and the admins are told. An admin's own is approved at once.
 function uploadDoc_(req) {
-  var me = accountOf_(req.token, true), admin = me.Role === 'Admin';
+  var me = accountOf_(req.token, true), admin = isAdmin_(me);
   var name = clean_(req.name, 200).replace(/[\\/]/g, '-'), title = clean_(req.title, LIMITS.titleMax) || name, note = clean_(req.note, LIMITS.noteMax);
   if (!name || !DOC_TYPES.test(name)) throw new Error('That kind of file can\'t be shared here: PDFs, Word, Excel, PowerPoint, text and pictures can.');
   var places = checkPlaces_(req.places);
@@ -1254,7 +1277,7 @@ function removeDoc_(req) {
   return withLock_(function () {
     var d = docRow_(String(req.id || ''));
     if (!d || d.State === 'Removed') throw new Error('That document isn\'t on the site now.');
-    if (me.Role !== 'Admin' && !(d.By === me['Account ID'] && d.State === 'Waiting')) throw new Error('Only an admin can remove a document.');
+    if (!isAdmin_(me) && !(d.By === me['Account ID'] && d.State === 'Waiting')) throw new Error('Only an admin can remove a document.');
     var file = DriveApp.getFileById(d['File ID']);
     file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
     file.moveTo(docFolder_('removed'));
