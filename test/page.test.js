@@ -92,6 +92,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       (await pg.textContent('.month-head h2')) === 'December 2026' && chips.join(' ') === '1:CC 10:PC 17:BOA', chips);
     check('today, the 3rd, is marked', (await pg.$eval('.day.today .num', e => e.textContent)) === '3', null);
     check('signed out, there\'s no Add to the calendar', !(await pg.$('.intro .row .btn')), null);
+    check('the switches say what they do, and look like switches, with a knob (|C1510)', (await pg.textContent('.switch-hint')) === 'Tap one to show or hide it on the calendar.' &&
+      (await pg.$eval('.switches .switch', e => getComputedStyle(e, '::before').width)) === '26px', null);
     check('the calendar\'s switches, where its legend was (|Q1159): Local government, Coalition events, Grants, each with its colours, all on',
       (await pg.$$eval('.switches .switch', bs => bs.map(b => b.textContent + ':' + b.getAttribute('aria-pressed')).join('|'))) === 'CCPCBOA Local government:true|EV Coalition events:true|GR Grants:true', await pg.$$eval('.switches .switch', bs => bs.map(b => b.textContent)));
     const coming = await pg.$$eval('.mrow', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()));
@@ -110,6 +112,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('.grid .chip.cc');
     await pg.waitForSelector('.item');
     const items = await pg.$$eval('.item', xs => xs.map(x => x.innerText.replace(/\s+/g, ' ').trim()));
+    check('a result stands out in its own colour (|C1512): Deferred, filled amber', (await pg.$eval('#item-2026-12-01-City-Council-7 .outcome', e => e.className)).includes('res-held') &&
+      (await pg.$eval('#item-2026-12-01-City-Council-7 .outcome', e => getComputedStyle(e).backgroundColor)) === 'rgb(254, 243, 199)', await pg.$eval('#item-2026-12-01-City-Council-7 .outcome', e => e.className));
     check('…item 3, then item 7 (RZ-2026-015, Deferred · 6-3), each with its subject and address', items.length === 2 && /^Item 3 DP-2026-040/.test(items[0]) && /^Item 7 RZ-2026-015 Deferred · 6-3 Rezone from FH to M-3/.test(items[1]) && /40 East Fleming Road/.test(items[1]), items);
     check('…none of the tracker\'s own notes', !items.join(' ').includes('PRIVATE'), null);
     check('the address of the page names the meeting', /#\/m\/2026-12-01\/city-council$/.test(pg.url()), pg.url());
@@ -1029,7 +1033,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('the 319 page: no page errors', errs.length === 0, errs);
     await ctx.close();
 
-    // Dark mode (your Dec 9 note): a pinned item's bubble on the map, dark with light words, not light on light.
+    // Light only (your note of Dec 23): a phone set to dark mode still gets the light page, and the map's bubble stays light with dark words.
     ({ pg, ctx, errs } = await open(b, true));
     await pg.emulateMedia({ colorScheme: 'dark' });
     await pg.goto(SITE + '#/watersheds');
@@ -1040,7 +1044,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       const lum = c => { const v = c.match(/\d+/g).slice(0, 3).map(Number); return (0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2]) / 255; };
       return { bg: lum(getComputedStyle(document.querySelector('.leaflet-popup-content-wrapper')).backgroundColor), text: lum(getComputedStyle(document.querySelector('.leaflet-popup-content strong')).color) };
     });
-    check('dark mode: a pinned item\'s bubble is dark, its words light', bubble.bg < 0.3 && bubble.text > 0.7, bubble);
+    check('a phone in dark mode: the bubble light, its words dark, and the page light (your note, Dec 23)', bubble.bg > 0.9 && bubble.text < 0.3 &&
+      (await pg.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(246, 247, 249)', bubble);
     await pg.waitForTimeout(400);
     await shot(pg, '17-dark-bubble');
     check('dark mode: no page errors', errs.length === 0, errs);
@@ -1136,13 +1141,16 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '21-chooser');
     await pg.click('#casechooser .x');
     await pg.reload(); await pg.waitForSelector(it7 + ' .case-chips');
-    check('the item now names its case, a CASE tag linking to it (|Q1169)', (await pg.textContent(it7 + ' .case-chips')) === 'CASE Newtown waste facility' &&
+    check('the item now names its case at the foot of its words (|Q1169, |C1513): "On CASE …", a link', (await pg.textContent(it7 + ' .case-chips')) === 'On CASE Newtown waste facility' &&
+      (await pg.$eval(it7 + ' .case-chips', e => !!e.previousElementSibling && !e.nextElementSibling.classList.contains('subject'))) &&
+      (await pg.$eval(it7 + ' .case-chip .tag', e => e.getBoundingClientRect().height < 24)) &&
       (await pg.getAttribute(it7 + ' .case-chip', 'href')) === '#/c/' + kid, await pg.textContent(it7 + ' .case-chips'));
+    await pg.$eval(it7, e => e.scrollIntoView()); await shot(pg, '21b-item-case');
     await pg.click(it7 + ' .item-top .more');
     check('…and its ⋯ says Add to another case', (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Add to another case', null);
     await pg.keyboard.press('Escape');
     await pg.goto(SITE + '#/m/2026-12-17/board-of-adjustment'); await pg.waitForSelector('#item-2026-12-17-Board-of-Adjustment-3 .case-chips');
-    check('an item its docket number brought names the case too', (await pg.textContent('#item-2026-12-17-Board-of-Adjustment-3 .case-chips')) === 'CASE Newtown waste facility', null);
+    check('an item its docket number brought names the case too', (await pg.textContent('#item-2026-12-17-Board-of-Adjustment-3 .case-chips')) === 'On CASE Newtown waste facility', null);
     await pg.click('#item-2026-12-17-Board-of-Adjustment-3 .item-top .more');
     await pg.click('#item-2026-12-17-Board-of-Adjustment-3 [data-guide="menu-case"]'); await pg.waitForSelector('#casechooser:not([hidden]) .cc-row');
     check('…its chooser says it\'s "On it by its docket number" (|C1507)', /✓ Newtown waste facilityOn it by its docket number/.test(await pg.textContent('#casechooser .cc-row')), await pg.textContent('#casechooser .cc-row'));
@@ -1171,6 +1179,8 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.reload(); await pg.waitForSelector('.doc .case-chips');
     check('the document names its case, and its button says Add to another case (|Q1169)', /CASE Newtown waste facility/.test(await pg.textContent('.doc .case-chips')) &&
       !!(await pg.$('.doc .btn >> text=Add to another case')), null);
+    check('the Library at phone width: nothing runs off the side (|C1515)', (await overflow(pg)) <= 0, await overflow(pg));
+    await shot(pg, '22b-library-case');
     // The warning on Add a document (|Q1160): for a member, with the admin's review; for an admin, without it.
     await pg.click('#view .btn >> text=Add a document');
     await pg.waitForSelector('#docsheet:not([hidden])');
@@ -1206,6 +1216,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     g.LOCAL.SEND_FROM = 'sender@example.org';
     check('Subscribe is folded to one button (|C1501), its form hidden', (await pg.textContent('.sub-open')) === 'Subscribe to updates on this case' && await pg.isHidden('.sub-form'), null);
     await pg.click('.sub-open');
+    check('…opened: no box focused for you, so no keyboard comes up (|C1517)', (await pg.evaluate(() => document.activeElement.tagName)) !== 'INPUT', await pg.evaluate(() => document.activeElement.tagName));
     await pg.fill('.sub-form input[type=email]', 'pat@example.org');
     await pg.click('.sub-form .btn.primary');
     await pg.waitForSelector('.sub-form .err:not(:empty)');
@@ -1243,6 +1254,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const upVeil = await pg.textContent('.working-veil');
     await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
     await pg.waitForSelector('.update');
+    check('the notice shows above the dimmed screen (|C1520)', Number(await pg.$eval('#toast', e => getComputedStyle(e).zIndex)) > Number(await pg.$eval('.working-veil', e => getComputedStyle(e).zIndex)), null);
     check('Post dims the screen with "Posting…"; then "Posted, and emailed to 1 of 1."', upVeil === 'Posting…' && /Posted, and emailed to 1 of 1\./.test(await pg.textContent('#toast')), [upVeil, await pg.textContent('#toast')]);
     check('…the update on the page, with "Emailed to 1 of 1 · posted by Ana A."', /121 Disposal withdrew/.test(await pg.textContent('.update')) && /Emailed to 1 of 1 · posted by Ana A\./.test(await pg.textContent('.update')), await pg.textContent('.update'));
     const umail = g.__mail[g.__mail.length - 1];
@@ -1289,7 +1301,18 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('the title bar is hidden at the top of the page', await pg.isHidden('#casebar'), null);
     await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
     check('…scrolled down: the bar shows the case\'s name, under the site\'s header', /Newtown waste facility/.test(await pg.textContent('#casebar')) &&
-      (await pg.$eval('#casebar', e => Math.round(e.getBoundingClientRect().top))) === (await pg.$eval('.top', e => Math.round(e.offsetHeight))), null);
+      (await pg.$eval('#casebar', e => Math.round(e.getBoundingClientRect().top))) === (await pg.$eval('.top', e => Math.round(e.offsetHeight))) + 6 &&
+      (await pg.$eval('#casebar', e => getComputedStyle(e).position)) === 'fixed', null);
+    // Fixed, the bar moves nothing: scrolling a little, then back, never flickers it (|C1516).
+    const flicker = await pg.evaluate(async () => {
+      const bar = document.getElementById('casebar'); let flips = 0, was = bar.hidden;
+      const mo = new MutationObserver(() => { if (bar.hidden !== was) { flips++; was = bar.hidden; } }); mo.observe(bar, { attributes: true });
+      const h1 = document.querySelector('#view h1'), y = h1.getBoundingClientRect().top + scrollY;
+      for (const dy of [0, 5, 10, 15, 20, 25, 30]) { scrollTo(0, y - 60 + dy); await new Promise(r => setTimeout(r, 60)); }
+      mo.disconnect(); return flips;
+    });
+    check('…and scrolling past the title flips it once at most, with no flicker', flicker <= 1, flicker);
+    await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
     await pg.click('#casebar'); await pg.waitForFunction(() => scrollY === 0);
     check('…a tap on it goes back to the top', (await pg.evaluate(() => scrollY)) === 0, null);
     await pg.click('.on-case .doc .toggle');
@@ -1348,6 +1371,12 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('…"Subscribe to updates on this grant", "On this grant", and Close the grant', (await pg.textContent('.subscribe h2')) === 'Subscribe to updates on this grant' && (await pg.textContent('.on-case h2')) === 'On this grant' &&
       !!(await pg.$('#view .btn >> text=Close the grant')) && /this grant's updates/.test(await pg.textContent('.sub-form')), null);
     await shot(pg, '25-grant');
+    // Change is for those who run it (|C1527): a grant nobody is on (as one an admin made) has none for a Grant curator.
+    cbook.Cases.data.find(r => r[0] === gid)[12] = '';
+    await pg.reload(); await pg.waitForSelector('.grant-dates');
+    check('a grant a Grant curator isn\'t on: no Change, no box to post (|C1527)', !(await pg.$('#view .btn >> text=Change')) && !(await pg.$('[data-guide="case-post"]')), null);
+    cbook.Cases.data.find(r => r[0] === gid)[12] = accounts.find(r => r[1] === 'ana@example.org')[0];
+    await pg.reload(); await pg.waitForSelector('.grant-dates');
     await pg.goto(SITE + '#/'); await pg.waitForSelector('[data-guide="grants"] .mrow');
     const gChips = async () => pg.$$eval('.grid .day', ds => ds.filter(d => d.querySelector('.chip.gr')).map(d => d.querySelector('.num').textContent).join(','));
     check('the calendar: GR on the 8th, 15th and 30th; Coming up has the webinar; Grants we\'re following has the grant with its deadline and amount', (await gChips()) === '8,15,30' &&

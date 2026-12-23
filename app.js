@@ -128,8 +128,9 @@
   // Once it's on one (|C1493): Add to another case.
   function anotherLabel() { return canCase() && canGrant() ? 'Add to another case or grant' : canGrant() ? 'Add to another grant' : 'Add to another case'; }
   // The cases and grants something is on, each a small tag linking to it.
-  function caseChips(list) {
+  function caseChips(list, lead) {
     var box = el('div', 'case-chips');
+    if (lead) box.appendChild(el('span', 'case-on', lead));
     list.forEach(function (x) {
       var a = el('a', 'case-chip'), g = x.kind === 'Grant';
       a.href = '#/c/' + x.id;
@@ -742,6 +743,7 @@
       sw.appendChild(document.createTextNode(' ' + l[1]));
       legend.appendChild(sw);
     });
+    legend.appendChild(el('p', 'switch-hint', 'Tap one to show or hide it on the calendar.'));
     drawSwitches(legend);
     intro.appendChild(legend);
     if (canRecord()) {
@@ -928,7 +930,8 @@
     api('case', { id: id }).then(function (d) {
       liftCase();
       if (d.me) { state.me = d.me; drawWho(); }
-      var c = d.case, grant = c.kind === 'Grant', noun = grant ? 'grant' : 'case', can = canManage(c.kind), open = c.state !== 'Closed', redraw = function () { drawCase(id); };
+      // Whether this person runs this one (|C1527): the backend says, by who's on it, not by role alone.
+      var c = d.case, grant = c.kind === 'Grant', noun = grant ? 'grant' : 'case', can = !!d.can && !asMember, open = c.state !== 'Closed', redraw = function () { drawCase(id); };
       head.textContent = '';
       head.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
       head.appendChild(el('h1', null, c.title));
@@ -996,8 +999,10 @@
       bar.setAttribute('aria-label', c.title + ': back to the top');
       bar.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
       v.insertBefore(bar, v.firstChild);
-      bar.style.top = document.querySelector('.top').offsetHeight + 'px';
-      if (window.IntersectionObserver) new IntersectionObserver(function (es) { bar.hidden = es[0].isIntersecting || !bar.isConnected; }).observe(head.querySelector('h1'));
+      bar.style.top = (document.querySelector('.top').offsetHeight + 6) + 'px';
+      // Fixed over the page, so showing it moves nothing (|C1516); shown once the title has scrolled under the header.
+      if (window.IntersectionObserver) new IntersectionObserver(function (es) { bar.hidden = es[0].isIntersecting || !bar.isConnected; },
+        { rootMargin: '-' + document.querySelector('.top').offsetHeight + 'px 0px 0px 0px' }).observe(head.querySelector('h1'));
       if (open) v.appendChild(subscribeBox(c));
       v.appendChild(updatesBox(c, can, open, redraw));
       v.appendChild(onCaseBox(c, can, redraw));
@@ -1008,10 +1013,8 @@
   function subscribeBox(c) {
     var box = spotted(el('section', 'card subscribe'), 'case-subscribe'), noun = c.kind === 'Grant' ? 'grant' : 'case';
     // Folded until it's wanted (|C1501): one button, which opens the form where it is.
-    var open = button('Subscribe to updates on this ' + noun, 'primary sub-open', function () {
-      open.remove(); inner.hidden = false;
-      var f0 = inner.querySelector('input'); if (f0) f0.focus({ preventScroll: true });
-    });
+    // No box is focused for you, so a phone's keyboard comes up only when you tap one (|C1517).
+    var open = button('Subscribe to updates on this ' + noun, 'primary sub-open', function () { open.remove(); inner.hidden = false; });
     box.appendChild(open);
     var inner = el('div', 'sub-inner'); inner.hidden = true;
     inner.appendChild(el('h2', null, 'Subscribe to updates on this ' + noun));
@@ -1042,13 +1045,14 @@
       act(go, 'Subscribing…', function () { return api('subscribe', { id: c.id, email: email.value, first: first.value, last: last.value, zip: zip.value }); }).then(function (d) {
         // The message takes the form's place in the same box, and the screen doesn't jump (|C1497): the box keeps its top where
         // it was, and the message is brought into view gently.
-        var top = box.getBoundingClientRect().top;
+        // Once, with no animation, and only if the message is out of view (|C1518): nothing else moves the page.
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        inner.style.minHeight = inner.offsetHeight + 'px';
         inner.textContent = '';
         var done = el('p', 'sub-done', 'Check your email' + (d && d.from ? ': look for one from ' + d.from + ',' : ',') + ' and tap the link in it to confirm. Then you\'re subscribed.');
         inner.appendChild(done);
-        window.scrollBy(0, box.getBoundingClientRect().top - top);
-        var r = done.getBoundingClientRect(), bar = $('casebar') ? $('casebar').offsetHeight : 0, head = document.querySelector('.top').offsetHeight;
-        if (r.top < head + bar || r.bottom > innerHeight) done.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        var r = done.getBoundingClientRect(), head = document.querySelector('.top').offsetHeight + 60;
+        if (r.top < head || r.bottom > innerHeight) window.scrollTo(0, window.scrollY + r.top - Math.max(head, (innerHeight - r.height) / 2));
       }, function (x) { err.textContent = x.message; });
     });
     inner.appendChild(form);
@@ -1153,7 +1157,7 @@
         var t = el('span', 'mtext');
         t.appendChild(el('strong', null, shortDay(x.date) + ' · Item ' + x.item + (x.caseId ? ' · ' + x.caseId : '')));
         if (x.subject) t.appendChild(el('span', 'muted', x.subject));
-        if (x.outcome) t.appendChild(el('span', 'on-result', x.outcome + (x.vote ? ' · ' + x.vote : '')));
+        if (x.outcome) t.appendChild(el('span', 'on-result ' + resultClass(x.outcome), x.outcome + (x.vote ? ' · ' + x.vote : '')));
         a.appendChild(t);
       } else {
         a.href = '#/e/' + x.id;
@@ -1721,14 +1725,14 @@
       tools.appendChild(anchor);
     }
     if (tools.children.length) right.appendChild(tools);
-    // The cases and grants it's on (|Q1169 (a)), each a link.
-    if (it.cases && it.cases.length) c.appendChild(caseChips(it.cases));
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
     if (it.source && /^https?:\/\//.test(it.source)) { var s = el('a', 'src', 'Source'); s.href = it.source; s.target = '_blank'; s.rel = 'noopener'; c.appendChild(s); }
     // Reporting live (your Dec 12 answer): between the item's words and its comments and documents; members only.
     if (live) c.appendChild(live.el);
+    // The cases and grants it's on (|Q1169 (a)), at the foot of its words (|C1513), each a link.
+    if (it.cases && it.cases.length) c.appendChild(caseChips(it.cases, 'On '));
     if (it.own) return c;
     var end = talk(c, it.key, it.reactions, it.comments);
     // Documents (|S9-P25): for members only. Signed out, the item says nothing about them.
@@ -2579,9 +2583,16 @@
   document.addEventListener('click', function (e) { if (!e.target.closest || !e.target.closest('.menu-anchor')) closeMenus(); });
 
   // The result on an item's top line: an archivist's, once recorded, or the tracker's.
+  // Each kind of result its own colour, so it can't be missed (|C1512).
+  function resultClass(r) {
+    var t = String(r || '').toLowerCase();
+    return /approv|pass|grant/.test(t) ? 'res-approved' : /den|fail|reject/.test(t) ? 'res-denied' : /withdr/.test(t) ? 'res-withdrawn' :
+      /held|defer|continu|table/.test(t) ? 'res-held' : /hearing/.test(t) ? 'res-hearing' : /no action/.test(t) ? 'res-none' : 'res-other';
+  }
   function showOutcome(oc, it) {
     oc.textContent = it.outcome ? it.outcome + (it.vote ? ' · ' + it.vote : '') : '';
     oc.hidden = !it.outcome;
+    oc.className = oc.className.replace(/\bres-\w+/g, '').trim() + (it.outcome ? ' ' + resultClass(it.outcome) : '');
     oc.classList.toggle('recorded', !!it.recorded);
     oc.title = it.recorded && it.recorded.by ? 'Recorded by ' + it.recorded.by : '';
   }

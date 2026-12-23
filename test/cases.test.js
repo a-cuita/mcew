@@ -287,7 +287,10 @@ check('another Caseworker, not on it, can\'t run it: no tools, refused', api('ca
   !('on' in api('cases', { token: kim, target: 'ev:' + ev }).data.cases.find(c => c.id === k1)), null);
 check('only an admin says who runs it', /Only an admin can say who runs/.test(api('assignCase', { token: sam, id: k1, account: acct('kim@example.org')[0] }).error), null);
 const cand = api('case', { id: k1, token: A }).data.case.candidates;
-check('an admin sees who may be put on it: Caseworkers not on it yet, not the admins', cand.map(x => x.name).join() === 'Kim K.', cand);
+check('an admin sees who may be put on it: Caseworkers not on it yet; an admin without the role isn\'t one', cand.map(x => x.name).join() === 'Kim K.', cand);
+acct('owner@example.org')[3] = 'Admin, Caseworker';
+check('an admin who holds the Caseworker role too is one to choose (|C1511)', api('case', { id: k1, token: A }).data.case.candidates.map(x => x.name).join() === 'Kim K.|MCEW Admin'.split('|').sort().join(), api('case', { id: k1, token: A }).data.case.candidates);
+acct('owner@example.org')[3] = 'Admin';
 check('an admin puts Kim on it: Kim runs it now', api('assignCase', { token: A, id: k1, account: acct('kim@example.org')[0] }).ok && api('case', { id: k1, token: kim }).data.can === true &&
   api('postUpdate', { token: kim, id: k1, text: 'From Kim.' }).ok, caseRow()[12]);
 check('someone without the role can\'t be put on it', /needs the Caseworker role first/.test(api('assignCase', { token: A, id: k1, account: acct('ana@example.org')[0] }).error), null);

@@ -215,7 +215,9 @@ function case_(req) {
   if (can) {
     var accts = rows_(TAB.accounts), on = peopleOf_(c);
     out.people = on.map(function (p) { var x = accts.filter(function (r) { return String(r['Account ID']) === p; })[0]; return { id: p, name: x ? String(x.Name) : 'Someone' }; });
-    if (isAdmin_(me)) out.candidates = accts.filter(function (r) { return r.State !== 'Blocked' && !isAdmin_(r) && canManage_(r, kind) && on.indexOf(String(r['Account ID'])) === -1; })
+    // Anyone holding the role, an admin too when they hold it (|C1511: "Admin, Caseworker").
+    var role = kind === GRANT_KIND ? 'grant curator' : 'caseworker';
+    if (isAdmin_(me)) out.candidates = accts.filter(function (r) { return r.State !== 'Blocked' && hasRole_(r, role) && on.indexOf(String(r['Account ID'])) === -1; })
       .map(function (r) { return { id: String(r['Account ID']), name: String(r.Name) }; }).sort(function (x, y) { return x.name < y.name ? -1 : 1; });
   }
   return { case: out, me: meOut_(me), can: can };
@@ -534,7 +536,7 @@ function assignCase_(req) {
     var x = rows_(TAB.accounts).filter(function (r) { return String(r['Account ID']) === who; })[0];
     if (req.on !== false) {
       if (!x || x.State === 'Blocked') throw new Error('That account isn\'t one MCEW knows.');
-      if (!canManage_(x, kind)) throw new Error(String(x.Name) + ' needs the ' + (kind === GRANT_KIND ? 'Grant curator' : 'Caseworker') + ' role first, in the Accounts tab.');
+      if (!hasRole_(x, kind === GRANT_KIND ? 'grant curator' : 'caseworker')) throw new Error(String(x.Name) + ' needs the ' + (kind === GRANT_KIND ? 'Grant curator' : 'Caseworker') + ' role first, in the Accounts tab.');
       if (on.indexOf(who) === -1) on.push(who);
     } else on = on.filter(function (p) { return p !== who; });
     caseHead_();
