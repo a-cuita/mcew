@@ -1114,7 +1114,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const onRows = await pg.$$eval('.on-case .on-row', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ').trim()));
     check('On this case: the two Board of Adjustment items its docket numbers bring, each with Take off', onRows.length === 2 && /^BOA Thu, Dec 17 · Item 3 · BD-2026-070 An administrative review/.test(onRows[0]) &&
       /Item 4 · BD-2026-071/.test(onRows[1]) && onRows.every(r => /Take off$/.test(r)), onRows);
-    check('Subscribe: email, first name, last name and zip code, each saying why (|Q1161)', (await pg.$$eval('.sub-form label', ls => ls.map(l => l.firstChild.textContent).join('|'))) === 'Email|First name|Last name (optional)|Zip code (optional)' &&
+    check('Subscribe: email, first name, last name and zip code, each saying why (|Q1161)', (await pg.$$eval('.sub-form label', ls => ls.map(l => l.firstChild.textContent).join('|'))) === 'Email|First name|Last name (optional)|Zip code' &&
       (await pg.$$eval('.sub-form .why', ps => ps.map(p => p.textContent).join('|'))) === 'For this case\'s updates, and to contact you about it. Nothing else.|So our emails can greet you by name.|Only its first letter shows to the people running this case.|To map where interest in this case comes from.', null);
     check('Updates: a box to write one, with Email the subscribers (0) ticked', !!(await pg.$('[data-guide="case-post"] textarea')) && /Email the subscribers \(0\)/.test(await pg.textContent('[data-guide="case-post"]')) &&
       await pg.isChecked('[data-guide="case-post"] input[type=checkbox]'), null);
@@ -1134,6 +1134,14 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('…Add: ✓ beside it, and Take off', (await pg.textContent('#casechooser .cc-row .cc-title')) === '✓ Newtown waste facility', null);
     await shot(pg, '21-chooser');
     await pg.click('#casechooser .x');
+    await pg.reload(); await pg.waitForSelector(it7 + ' .case-chips');
+    check('the item now names its case, a CASE tag linking to it (|Q1169)', (await pg.textContent(it7 + ' .case-chips')) === 'CASE Newtown waste facility' &&
+      (await pg.getAttribute(it7 + ' .case-chip', 'href')) === '#/c/' + kid, await pg.textContent(it7 + ' .case-chips'));
+    await pg.click(it7 + ' .item-top .more');
+    check('…and its ⋯ says Add to another case', (await pg.$$eval(it7 + ' .menu .btn', bs => bs.map(x => x.textContent).join('|'))) === 'Add to another case', null);
+    await pg.keyboard.press('Escape');
+    await pg.goto(SITE + '#/m/2026-12-17/board-of-adjustment'); await pg.waitForSelector('#item-2026-12-17-Board-of-Adjustment-3 .case-chips');
+    check('an item its docket number brought names the case too', (await pg.textContent('#item-2026-12-17-Board-of-Adjustment-3 .case-chips')) === 'CASE Newtown waste facility', null);
     // On an event's page, and on a document in the Library.
     let ev1 = cbook.Events.data.find(r => r[1] === 'Event');
     if (!ev1) { ev1 = ['E1a2b3c4d5e', 'Event', "'2027-01-05", "'17:00", 'Community meeting on Newtown', 'Example Church', '', '', '', new Date(NOW), new Date(NOW)]; cbook.Events.data.push(ev1); }
@@ -1155,6 +1163,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#casechooser .cc-row .btn >> text=Add');
     await pg.waitForFunction(() => /Take off/.test(document.querySelector('#casechooser .cc-row').textContent));
     await pg.click('#casechooser .x');
+    await pg.reload(); await pg.waitForSelector('.doc .case-chips');
+    check('the document names its case, and its button says Add to another case (|Q1169)', /CASE Newtown waste facility/.test(await pg.textContent('.doc .case-chips')) &&
+      !!(await pg.$('.doc .btn >> text=Add to another case')), null);
     // The warning on Add a document (|Q1160): for a member, with the admin's review; for an admin, without it.
     await pg.click('#view .btn >> text=Add a document');
     await pg.waitForSelector('#docsheet:not([hidden])');
@@ -1194,7 +1205,10 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('.sub-form .btn.primary');
     await pg.waitForSelector('.sub-form .err:not(:empty)');
     check('Subscribe with no first name: "Type your first name."', (await pg.textContent('.sub-form .err')) === 'Type your first name.', null);
-    await pg.fill('.sub-form input[autocomplete=given-name]', 'Pat'); await pg.fill('.sub-form input[autocomplete=family-name]', 'Lee'); await pg.fill('.sub-form input[autocomplete=postal-code]', '36104');
+    await pg.fill('.sub-form input[autocomplete=given-name]', 'Pat'); await pg.fill('.sub-form input[autocomplete=family-name]', 'Lee');
+    await pg.click('.sub-form .btn.primary'); await pg.waitForFunction(() => document.querySelector('.sub-form .err').textContent === 'Type your zip code.');
+    check('…with no zip code: "Type your zip code." (your note on C1497)', true, null);
+    await pg.fill('.sub-form input[autocomplete=postal-code]', '36104');
     slow = 800; await pg.click('.sub-form .btn.primary');
     await pg.waitForSelector('.working-veil:not([hidden])');
     const subVeil = await pg.textContent('.working-veil');
@@ -1244,6 +1258,20 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('.update >> nth=0 >> .btn >> text=Remove');
     await pg.waitForFunction(() => document.querySelectorAll('.update').length === 1);
     check('Remove: off the page; the first update stays', /121 Disposal/.test(await pg.textContent('.update')), null);
+    // Light formatting (|Q1167): B, I and • over the box, drawn on the page.
+    check('B, I and • over the box, saying a web address becomes a link', (await pg.$$eval('[data-guide="case-post"] .fmt-bar .btn', bs => bs.map(b => b.getAttribute('aria-label')).join('|'))) === 'Bold|Italic|Bulleted list' &&
+      /A web address becomes a link by itself\./.test(await pg.textContent('[data-guide="case-post"] .fmt-bar')), null);
+    await pg.fill('[data-guide="case-post"] textarea', 'The hearing is Jan 21');
+    await pg.$eval('[data-guide="case-post"] textarea', t => t.setSelectionRange(15, 21));
+    await pg.click('[data-guide="case-post"] .fmt-bar .btn[aria-label=Bold]');
+    await pg.$eval('[data-guide="case-post"] textarea', t => { t.value += '\nBring a neighbor\nSee https://example.org/agenda'; const a = t.value.indexOf('Bring'); t.setSelectionRange(a, a + 16); });
+    await pg.click('[data-guide="case-post"] .fmt-bar .btn[aria-label="Bulleted list"]');
+    check('…Bold wraps what\'s picked; • starts its line', (await pg.inputValue('[data-guide="case-post"] textarea')) === 'The hearing is **Jan 21**\n- Bring a neighbor\nSee https://example.org/agenda', await pg.inputValue('[data-guide="case-post"] textarea'));
+    await pg.click('[data-guide="case-post"] .btn.primary'); await pg.waitForFunction(() => document.querySelectorAll('.update').length === 2);
+    check('…posted: bold, a bulleted list and a link on the page', (await pg.textContent('.update .formatted b')) === 'Jan 21' && (await pg.textContent('.update .formatted li')) === 'Bring a neighbor' &&
+      (await pg.getAttribute('.update .formatted a', 'href')) === 'https://example.org/agenda', await pg.innerHTML('.update .formatted'));
+    pg.once('dialog', d => d.accept());
+    await pg.click('.update >> nth=0 >> .btn >> text=Remove'); await pg.waitForFunction(() => document.querySelectorAll('.update').length === 1);
     // The bar with the case's name, as the title card scrolls away (|C1501).
     check('the title bar is hidden at the top of the page', await pg.isHidden('#casebar'), null);
     await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
@@ -1335,6 +1363,17 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('grants: no page errors', errs.length === 0, errs);
     await ctx.close();
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
+    // Who runs it (|Q1166): for an admin, its people with ×, and Add someone.
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'owner@example.org');
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.run-by');
+    check('an admin sees "Run by Ana A." with ×, and Add someone (none to add: no other Caseworkers)', /^Run by Ana A\./.test(await pg.textContent('.run-by')) && !!(await pg.$('.run-by .btn[aria-label="Take Ana A. off"]')) &&
+      (await pg.textContent('.run-by select option')) === 'No Caseworkers to add' && /needs the Caseworker role/.test(await pg.textContent('.run-by .hint')), await pg.textContent('.run-by'));
+    await pg.click('.run-by .btn[aria-label="Take Ana A. off"]');
+    await pg.waitForFunction(() => /the admins only, so far/.test(document.querySelector('.run-by').textContent));
+    check('× takes Ana off: run by the admins only, so far', cbook.Cases.data.find(r => r[0] === kid)[12] === '', null);
+    check('who runs it: no page errors', errs.length === 0, errs);
+    await ctx.close();
     // The warning, for an admin: without the review sentence.
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'owner@example.org');
@@ -1370,7 +1409,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('.sub-open');
     check('the preview opened at ?go=c/…: the case\'s page', (await pg.textContent('#view h1')) === 'Newtown waste facility', await pg.evaluate(() => location.hash));
     await pg.click('.sub-open');
-    await pg.fill('.sub-form input[type=email]', 'bo@example.org'); await pg.fill('.sub-form input[autocomplete=given-name]', 'Bo');
+    await pg.fill('.sub-form input[type=email]', 'bo@example.org'); await pg.fill('.sub-form input[autocomplete=given-name]', 'Bo'); await pg.fill('.sub-form input[autocomplete=postal-code]', '36108');
     await pg.click('.sub-form .btn.primary'); await pg.waitForSelector('.sub-done');
     const pmail = g.__mail[g.__mail.length - 1], ptok = (pmail.body.match(/go=s%2Fconfirm%2F([0-9a-f]{32})/) || [])[1];
     check('…Subscribe there: its confirming email links back to the preview', pmail.to === 'bo@example.org' && !!ptok && pmail.body.indexOf(PV + '&go=s%2Fconfirm%2F' + ptok) !== -1, pmail.body);

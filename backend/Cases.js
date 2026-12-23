@@ -26,6 +26,7 @@ var CASE_ACTIONS = {
   unsubscribe: unsubscribe_,
   postUpdate: postUpdate_,
   sendRest: sendRest_,
+  assignCase: assignCase_,
   editUpdate: editUpdate_,
   removeUpdate: removeUpdate_
 };
@@ -43,6 +44,15 @@ function canManage_(a, kind) { return kind === GRANT_KIND ? grantCurator_(a) : c
 function managerOf_(req, kind) {
   var a = accountOf_(req.token, true);
   if (!canManage_(a, kind)) throw new Error(kind === GRANT_KIND ? 'Only a Grant curator or an admin can do that.' : 'Only a Caseworker or an admin can do that.');
+  return a;
+}
+// Who runs one case or grant (|C1505, |Q1166 (a)): an admin, or a Caseworker (a Grant curator, for a grant) the admin put on it,
+// or who made it. The Cases tab's People holds their account ids.
+function peopleOf_(c) { return String(c && c.People || '').split(/[\s,;]+/).filter(Boolean); }
+function canRun_(a, c) { return isAdmin_(a) || (canManage_(a, kindOf_(c)) && peopleOf_(c).indexOf(String(a['Account ID'])) !== -1); }
+function runnerOf_(req, c) {
+  var kind = kindOf_(c), a = managerOf_(req, kind);
+  if (!canRun_(a, c)) throw new Error(kind === GRANT_KIND ? 'Only the Grant curators on this grant, or an admin, can do that.' : 'Only the Caseworkers on this case, or an admin, can do that.');
   return a;
 }
 // The Cases tab's headings, written once if a tab made before round 2 lacks the grants' columns at its end.
@@ -128,7 +138,7 @@ function cases_(req) {
   rows_(TAB.cases).filter(function (c) { return String(c.State) !== 'Closed'; }).forEach(function (c) {
     var id = String(c['Case ID']), u = ups[id] || { n: 0, at: 0 }, kind = kindOf_(c);
     var o = { id: id, title: String(c.Title), updates: u.n, latest: u.at || ms_(c.Created) };
-    if (target && canManage_(me, kind)) o.on = !!taggedOf_(c, links, items)[target];
+    if (target && me && canRun_(me, c)) o.on = !!taggedOf_(c, links, items)[target];
     if (kind === GRANT_KIND) {
       o.deadline = deadlineOf_(c.Deadline); o.amount = String(c.Amount || '');
       if (/^\d/.test(o.deadline)) out.grantDates.push({ id: id, title: o.title, date: o.deadline, what: 'Deadline' });
@@ -145,7 +155,7 @@ function cases_(req) {
 // A case's own page: its few lines, its updates (newest first), and what's on it; for a Caseworker, its subscribers too.
 // A document on it shows to members (|Q1160 (a)); signed out, only the ones switched to public on this page (|Q1155).
 function case_(req) {
-  var c = caseRow_(req.id), me = accountOf_(req.token, false), kind = kindOf_(c), can = canManage_(me, kind), id = String(c['Case ID']);
+  var c = caseRow_(req.id), me = accountOf_(req.token, false), kind = kindOf_(c), can = !!me && canRun_(me, c), id = String(c['Case ID']);
   var items = docket_(), tagged = taggedOf_(c, caseLinks_(), items), results = results_();
   var byKey = {}; items.forEach(function (it) { byKey[it.key] = it; });
   var evs = {}; events_().forEach(function (e) { evs[e.id] = e; });
@@ -180,6 +190,13 @@ function case_(req) {
     updates: ups, dated: dated, docs: files, docsHidden: hidden };
   if (kind === GRANT_KIND) { out.deadline = deadlineOf_(c.Deadline); out.amount = String(c.Amount || ''); out.dates = datesOf_(c.Dates); }
   if (can) out.subscribers = subscribersOf_(id);
+  // Who runs it (|Q1166 (a)): for those who run it; an admin also gets who may be put on it, with Add someone.
+  if (can) {
+    var accts = rows_(TAB.accounts), on = peopleOf_(c);
+    out.people = on.map(function (p) { var x = accts.filter(function (r) { return String(r['Account ID']) === p; })[0]; return { id: p, name: x ? String(x.Name) : 'Someone' }; });
+    if (isAdmin_(me)) out.candidates = accts.filter(function (r) { return r.State !== 'Blocked' && !isAdmin_(r) && canManage_(r, kind) && on.indexOf(String(r['Account ID'])) === -1; })
+      .map(function (r) { return { id: String(r['Account ID']), name: String(r.Name) }; }).sort(function (x, y) { return x.name < y.name ? -1 : 1; });
+  }
   return { case: out, me: meOut_(me), can: can };
 }
 // For a Caseworker (|Q1157): each subscriber as first name and last initial, with their zip code, and a count by zip code.
@@ -203,7 +220,7 @@ function subscribersOf_(id) {
 // dockets); one with none comes in items, and is put on the case by hand.
 // A grant adds its deadline (a date, or Open), its amount or award range, and its important dates (|Q1159).
 function saveCase_(req) {
-  var had = req.id ? caseRow_(req.id) : null, kind = had ? kindOf_(had) : req.kind === GRANT_KIND ? GRANT_KIND : CASE_KIND, a = managerOf_(req, kind);
+  var had = req.id ? caseRow_(req.id) : null, kind = had ? kindOf_(had) : req.kind === GRANT_KIND ? GRANT_KIND : CASE_KIND, a = had ? runnerOf_(req, had) : managerOf_(req, kind);
   var title = clean_(req.title, CASE_LIMITS.titleMax).replace(/\s+/g, ' '), summary = clean_(req.summary, CASE_LIMITS.summaryMax);
   var dockets = docketsOf_(req.dockets), keys = Array.isArray(req.items) ? req.items.map(String) : [];
   if (!title) throw new Error('Give the ' + nounOf_(kind) + ' a title.');
@@ -236,7 +253,8 @@ function saveCase_(req) {
     } else {
       id = 'K' + Utilities.getUuid().replace(/-/g, '').slice(0, 10);
       append_(TAB.cases, { 'Case ID': id, Kind: kind, Title: title, Summary: summary, Dockets: dockets.join(', '), State: 'Following',
-        By: a['Account ID'], Created: new Date(), Updated: new Date(), Deadline: grant.Deadline, Amount: grant.Amount, Dates: grant.Dates });
+        By: a['Account ID'], Created: new Date(), Updated: new Date(), Deadline: grant.Deadline, Amount: grant.Amount, Dates: grant.Dates,
+        People: isAdmin_(a) ? '' : String(a['Account ID']) });   // whoever makes one runs it (|Q1166 (a))
     }
     keys.forEach(function (k) {
       var t = 'item:' + k, had = linkRow_(id, t);
@@ -248,7 +266,7 @@ function saveCase_(req) {
 }
 // Closed: off the home page, its page kept, no more updates (Reopen brings it back).
 function closeCase_(req) {
-  managerOf_(req, kindOf_(caseRow_(req.id)));
+  runnerOf_(req, caseRow_(req.id));
   return withLock_(function () {
     var c = caseRow_(req.id);
     set_(TAB.cases, c._row, 'State', req.closed === false ? 'Following' : 'Closed');
@@ -274,7 +292,7 @@ function caseTarget_(t) {
 }
 function linkRow_(id, t) { return (caseLinks_()[String(id)] || {})[t] || null; }
 function tagCase_(req) {
-  var a = managerOf_(req, kindOf_(caseRow_(req.id))), t = caseTarget_(req.target);
+  var a = runnerOf_(req, caseRow_(req.id)), t = caseTarget_(req.target);
   return withLock_(function () {
     var c = caseRow_(req.id), id = String(c['Case ID']), had = linkRow_(id, t);
     if (had) { set_(TAB.caseLinks, had.row, 'Removed', ''); set_(TAB.caseLinks, had.row, 'By', a['Account ID']); set_(TAB.caseLinks, had.row, 'At', new Date()); }
@@ -284,7 +302,7 @@ function tagCase_(req) {
 }
 // Take off: a link is kept, marked Removed, so an item its docket number brings stays off too.
 function untagCase_(req) {
-  var a = managerOf_(req, kindOf_(caseRow_(req.id))), t = String(req.target || '');
+  var a = runnerOf_(req, caseRow_(req.id)), t = String(req.target || '');
   if (!/^(item|ev|doc):./.test(t)) throw new Error('That isn\'t on the case.');
   return withLock_(function () {
     var c = caseRow_(req.id), id = String(c['Case ID']), had = linkRow_(id, t);
@@ -295,7 +313,7 @@ function untagCase_(req) {
 }
 // A document on a case, switched to public on that case's page only (|Q1155, |Q1160 (a)); the Library keeps its rule.
 function docPublic_(req) {
-  managerOf_(req, kindOf_(caseRow_(req.id)));
+  runnerOf_(req, caseRow_(req.id));
   var t = 'doc:' + String(req.doc || '');
   return withLock_(function () {
     var c = caseRow_(req.id), had = linkRow_(c['Case ID'], t);
@@ -318,8 +336,8 @@ function caseLink_(via, path) {
 function keptFor_(noun) {
   noun = noun || 'case';
   return 'What we do with what you gave us: your email is for this ' + noun + '\'s updates and to contact you about it, only; your first name, ' +
-    'so we can greet you by name; your last name and zip code, if you gave them: only your last initial shows to the people running ' +
-    'this ' + noun + ', and your zip code maps where interest in the ' + noun + ' comes from.';
+    'so we can greet you by name; your zip code, to map where interest in the ' + noun + ' comes from; and your last name, if you gave it: ' +
+    'only its first letter shows to the people running this ' + noun + '.';
 }
 function hi_(s) { var f = String(s['First name'] || '').trim(); return f ? 'Hi ' + f + ',' : 'Hi,'; }
 function subByToken_(token) {
@@ -335,7 +353,8 @@ function subscribe_(req) {
   var email = emailOf_(req.email), first = clean_(req.first, CASE_LIMITS.nameMax).replace(/\s+/g, ' '), last = clean_(req.last, CASE_LIMITS.nameMax).replace(/\s+/g, ' ');
   var zip = String(req.zip || '').trim();
   if (!first) throw new Error('Type your first name.');
-  if (zip && !/^\d{5}$/.test(zip)) throw new Error('A zip code is 5 numbers.');
+  if (!zip) throw new Error('Type your zip code.');   // needed now (your note on |C1497)
+  if (!/^\d{5}$/.test(zip)) throw new Error('A zip code is 5 numbers.');
   return withLock_(function () {
     var mine = rows_(TAB.subscribers).filter(function (s) { return String(s['Case ID']) === id && String(s.Email).toLowerCase() === email; })[0];
     // Three tries an hour for one email on one case, so nobody fills someone's inbox with confirming emails.
@@ -389,7 +408,7 @@ function unsubscribe_(req) {
 
 // A Caseworker posts an update; with Email the subscribers ticked, each subscriber gets it (|Q1151 (a)).
 function postUpdate_(req) {
-  var a = managerOf_(req, kindOf_(caseRow_(req.id))), text = clean_(req.text, CASE_LIMITS.updateMax);
+  var a = runnerOf_(req, caseRow_(req.id)), text = clean_(req.text, CASE_LIMITS.updateMax);
   if (!text) throw new Error('Write the update first.');
   var made = withLock_(function () {
     var c = caseRow_(req.id), id = String(c['Case ID']);
@@ -407,7 +426,7 @@ function postUpdate_(req) {
 // Send the rest: the newest update's emails that didn't go, to those subscribed when it was posted.
 function sendRest_(req) {
   var c = caseRow_(req.id);
-  managerOf_(req, kindOf_(c));
+  runnerOf_(req, c);
   var id = String(c['Case ID']), u = updatesOf_(id)[0];
   if (!u || !isTrue_(u.Emailed) || Number(u.Sent) >= Number(u.Meant)) throw new Error('Every email of the newest update has gone.');
   var subs = rows_(TAB.subscribers).filter(function (s) {
@@ -431,10 +450,14 @@ function sendUpdate_(c, u, subs, before) {
   for (var i = 0; i < subs.length; i++) {
     var s = subs[i];
     try {
+      var why = 'You\'re getting this because you subscribed to updates on "' + title + '" on MCEW, Montgomery Civic & Enviro Watch. ' + keptFor_(noun);
+      var link = caseLink_(s.Via, 'c/' + id), stop = caseLink_(s.Via, 's/stop/' + s.Token);
       mail_(String(s.Email), title + ': an update',
-        hi_(s) + '\n\n' + String(u.Text) + '\n\nThe ' + noun + ' on MCEW: ' + caseLink_(s.Via, 'c/' + id) + '\n\n--\nYou\'re getting this because you subscribed to updates on "' +
-        title + '" on MCEW, Montgomery Civic & Enviro Watch. ' + keptFor_(noun) + '\n\nUnsubscribe, with one tap: ' + caseLink_(s.Via, 's/stop/' + s.Token) +
-        '\n\nHelp A Brother Out Foundation');
+        hi_(s) + '\n\n' + plainOf_(String(u.Text)) + '\n\nThe ' + noun + ' on MCEW: ' + link + '\n\n--\n' + why + '\n\nUnsubscribe, with one tap: ' + stop + '\n\nHelp A Brother Out Foundation',
+        '<div style="font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2933;max-width:600px">' +
+        '<p>' + esc_(hi_(s)) + '</p>' + htmlOf_(String(u.Text)) + '<p><a href="' + esc_(link) + '">The ' + noun + ' on MCEW</a></p>' +
+        '<hr style="border:0;border-top:1px solid #d9dee5"><p style="font-size:13px;color:#5f6b7a">' + esc_(why) + '</p>' +
+        '<p style="font-size:13px"><a href="' + esc_(stop) + '">Unsubscribe, with one tap</a></p><p style="font-size:13px;color:#5f6b7a">Help A Brother Out Foundation</p></div>');
     } catch (err) {
       stopped = 'Gmail stopped after ' + (before + sent) + ' (' + String(err.message || err) + '). Press Send the rest later, or tomorrow.';
       break;
@@ -453,7 +476,7 @@ function updateRow_(req) {
   return { c: c, u: u };
 }
 function editUpdate_(req) {
-  managerOf_(req, kindOf_(caseRow_(req.id)));
+  runnerOf_(req, caseRow_(req.id));
   var text = clean_(req.text, CASE_LIMITS.updateMax);
   if (!text) throw new Error('Write the update first.');
   return withLock_(function () {
@@ -465,11 +488,69 @@ function editUpdate_(req) {
 }
 // Remove an update from the page; its row stays in the Sheet, marked Removed.
 function removeUpdate_(req) {
-  managerOf_(req, kindOf_(caseRow_(req.id)));
+  runnerOf_(req, caseRow_(req.id));
   return withLock_(function () {
     var f = updateRow_(req);
     caseHead_();
     set_(TAB.caseUpdates, f.u._row, 'Removed', true);
     return { update: String(f.u['Update ID']), removed: true };
   });
+}
+
+// An admin puts someone on a case or grant, or takes them off (|Q1166 (a)): an account with the Caseworker role (a Grant curator, for a grant).
+function assignCase_(req) {
+  var a = accountOf_(req.token, true);
+  if (!isAdmin_(a)) throw new Error('Only an admin can say who runs a case or a grant.');
+  return withLock_(function () {
+    var c = caseRow_(req.id), kind = kindOf_(c), who = String(req.account || ''), on = peopleOf_(c);
+    var x = rows_(TAB.accounts).filter(function (r) { return String(r['Account ID']) === who; })[0];
+    if (req.on !== false) {
+      if (!x || x.State === 'Blocked') throw new Error('That account isn\'t one MCEW knows.');
+      if (!canManage_(x, kind)) throw new Error(String(x.Name) + ' needs the ' + (kind === GRANT_KIND ? 'Grant curator' : 'Caseworker') + ' role first, in the Accounts tab.');
+      if (on.indexOf(who) === -1) on.push(who);
+    } else on = on.filter(function (p) { return p !== who; });
+    caseHead_();
+    set_(TAB.cases, c._row, 'People', on.join(', '));
+    return { id: String(c['Case ID']), people: on };
+  });
+}
+
+/* ── Light formatting of an update (|Q1167 (a)): **bold**, *italic*, a line starting "- " in a bulleted list, a web address a link ── */
+
+function esc_(t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+// One line's words, escaped, with bold, italic and links.
+function inlineHtml_(line) {
+  return esc_(line)
+    .replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, function (u) { return '<a href="' + u + '">' + u + '</a>'; })
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, '$1<i>$2</i>');
+}
+function htmlOf_(text) {
+  var out = [], list = null, para = [];
+  var endPara = function () { if (para.length) { out.push('<p>' + para.map(inlineHtml_).join('<br>') + '</p>'); para = []; } };
+  var endList = function () { if (list) { out.push('<ul>' + list.map(function (l) { return '<li>' + inlineHtml_(l) + '</li>'; }).join('') + '</ul>'); list = null; } };
+  String(text).split('\n').forEach(function (l) {
+    var m = /^\s*[-•]\s+(.*)$/.exec(l);
+    if (m) { endPara(); (list = list || []).push(m[1]); }
+    else if (!l.trim()) { endPara(); endList(); }
+    else { endList(); para.push(l); }
+  });
+  endPara(); endList();
+  return out.join('');
+}
+// The same, as plain words: the marks taken out, and a list's lines starting "•".
+function plainOf_(text) {
+  return String(text).split('\n').map(function (l) { return l.replace(/^\s*[-•]\s+/, '• '); }).join('\n')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, '$1$2');
+}
+// Which cases and grants still followed each agenda item is on (|Q1169 (a)): by hand, or by its docket number.
+function casesForItems_() {
+  caseHead_();
+  var links = caseLinks_(), items = docket_(), out = {};
+  rows_(TAB.cases).forEach(function (c) {
+    if (String(c.State) === 'Closed') return;
+    var tagged = taggedOf_(c, links, items), x = { id: String(c['Case ID']), title: String(c.Title), kind: kindOf_(c) };
+    Object.keys(tagged).forEach(function (t) { if (/^item:/.test(t)) (out[t.slice(5)] = out[t.slice(5)] || []).push(x); });
+  });
+  return out;
 }

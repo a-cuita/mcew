@@ -58,6 +58,15 @@ function load({ now = Date.now(), local = {} } = {}) {
       const mime = Buffer.from(msg.raw, 'base64url').toString('utf8'), [head, ...rest] = mime.split('\r\n\r\n');
       const h = n => ((head.split('\r\n').find(l => l.startsWith(n + ': ')) || '').slice(n.length + 2));
       const word = v => v.replace(/=\?UTF-8\?B\?([^?]+)\?=/g, (m, x) => Buffer.from(x, 'base64').toString('utf8'));
+      // A two-part email (plain and formatted, |S10-P4): body is its plain words, html its formatted one.
+      const cut = (/boundary="([^"]+)"/.exec(h('Content-Type')) || [])[1];
+      if (cut) {
+        const parts = rest.join('\r\n\r\n').split('--' + cut).map(p => p.replace(/^\r\n/, '')).filter(p => p && !p.startsWith('--'));
+        const dec = p => { const [ph, ...pb] = p.split('\r\n\r\n'); return { type: (/Content-Type: ([^;\r]+)/.exec(ph) || [])[1], text: Buffer.from(pb.join('').replace(/\s+/g, ''), 'base64').toString('utf8') }; };
+        const got = parts.map(dec), plain = got.find(x => x.type === 'text/plain'), html = got.find(x => x.type === 'text/html');
+        mail.push({ who, raw: mime, from: word(h('From')), to: h('To'), subject: word(h('Subject')), body: plain ? plain.text : '', html: html ? html.text : '' });
+        return;
+      }
       mail.push({ who, raw: mime, from: word(h('From')), to: h('To'), subject: word(h('Subject')), body: Buffer.from(rest.join('').replace(/\s+/g, ''), 'base64').toString('utf8') });
     } } } },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ s, setMimeType() { return this; } }) },

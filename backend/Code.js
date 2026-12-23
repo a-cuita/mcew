@@ -62,7 +62,8 @@ var TAB = {
   // Cases we're following (|S10-P4, Dec 23, 2026), kept by Cases.js. A case: its few lines, its docket numbers (agenda items
   // with one of them show on it by themselves), and State Following or Closed. Kind is Case (Grant comes in round 2).
   // A Grant (round 2) adds its Deadline (a date, or Open), its Amount or award range, and its important Dates, a line each.
-  cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated', 'Deadline', 'Amount', 'Dates'] },
+  // People: the account ids of who runs it (|Q1166 (a)), besides the admins.
+  cases: { name: 'Cases', head: ['Case ID', 'Kind', 'Title', 'Summary', 'Dockets', 'State', 'By', 'Created', 'Updated', 'Deadline', 'Amount', 'Dates', 'People'] },
   // A case's updates, newest last. Emailed: whether it went to the subscribers; Sent of Meant: how many it reached.
   // Changed: when its words were last changed (on the page only); Removed: taken off the page, kept here (|C1501).
   caseUpdates: { name: 'Case updates', head: ['Update ID', 'Case ID', 'Text', 'By', 'At', 'Emailed', 'Sent', 'Meant', 'Changed', 'Removed'] },
@@ -650,12 +651,17 @@ function verify_(req) {
 // Codes go out from Help A Brother Out's address (LOCAL.SEND_FROM), the way the litter app sends its
 // own: through Gmail's API as the owner, from one of the owner's "Send mail as" addresses, which needs
 // only Gmail's send permission. With no SEND_FROM, from the owner's own address.
-function mail_(to, subject, body) {
+// With html (a case's update, |Q1167 (a)), the email carries both: the formatted one, and the plain words for mail that shows text only.
+function mail_(to, subject, body, html) {
   var from = String(local_().SEND_FROM || '').trim();
   var word = function (t) { return '=?UTF-8?B?' + Utilities.base64Encode(t, Utilities.Charset.UTF_8) + '?='; };
-  var mime = (from ? ['From: ' + word('Help A Brother Out Foundation') + ' <' + from + '>'] : []).concat([
-    'To: ' + to, 'Subject: ' + word(subject), 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
-    Utilities.base64Encode(body, Utilities.Charset.UTF_8).replace(/(.{76})/g, '$1\r\n'), '']).join('\r\n');
+  var b64 = function (t) { return Utilities.base64Encode(t, Utilities.Charset.UTF_8).replace(/(.{76})/g, '$1\r\n'); };
+  var head = (from ? ['From: ' + word('Help A Brother Out Foundation') + ' <' + from + '>'] : []).concat(['To: ' + to, 'Subject: ' + word(subject), 'MIME-Version: 1.0']);
+  var cut = 'mcew-' + Utilities.getUuid().replace(/-/g, '');
+  var mime = (html ? head.concat(['Content-Type: multipart/alternative; boundary="' + cut + '"', '',
+    '--' + cut, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(body),
+    '--' + cut, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(html), '--' + cut + '--', ''])
+    : head.concat(['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(body), ''])).join('\r\n');
   Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
 }
 function me_(req) { var a = accountOf_(req.token, false); return { me: meOut_(a), guides: a ? guidesFor_(a) : [] }; }
@@ -755,7 +761,7 @@ function meeting_(req) {
   rows_(TAB.places).forEach(function (p) { if (p.State === 'Approved' || (admin && p.State === 'Draft')) pins[p.Item] = p.State; });
   items.sort(function (a, b) { return (parseFloat(a.item) || 999) - (parseFloat(b.item) || 999); });
   // Signed in, each item says how many documents it has, its watershed's included (|S9-P25); signed out, nothing.
-  var docCount = me ? docCounter_() : null, results = results_(), live = me ? live_(me) : null;
+  var docCount = me ? docCounter_() : null, results = results_(), live = me ? live_(me) : null, onCases = typeof casesForItems_ === 'function' ? casesForItems_() : null;
   // The meeting's own, for members (|S9-P30): its setup, its session times, its notes about the whole meeting, and its opening.
   var own = null;
   if (me) {
@@ -771,6 +777,7 @@ function meeting_(req) {
     var r = results[it.key];
     if (r) { out.outcome = r.result; out.vote = r.vote; out.recorded = r; }
     if (live) out.live = live[it.key] || [];   // members only: signed out, the item says nothing of it
+    if (onCases) out.cases = onCases[it.key] || [];   // the cases and grants it's on (|Q1169 (a))
     return out;
   }) };
 }

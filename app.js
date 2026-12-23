@@ -125,6 +125,65 @@
   function canManage(kind) { return kind === 'Grant' ? canGrant() : canCase(); }
   // What Add to a case says, for who can do it: cases, grants, or both.
   function addLabel() { return canCase() && canGrant() ? 'Add to a case or grant' : canGrant() ? 'Add to a grant' : 'Add to a case'; }
+  // Once it's on one (|C1493): Add to another case.
+  function anotherLabel() { return canCase() && canGrant() ? 'Add to another case or grant' : canGrant() ? 'Add to another grant' : 'Add to another case'; }
+  // The cases and grants something is on, each a small tag linking to it.
+  function caseChips(list) {
+    var box = el('div', 'case-chips');
+    list.forEach(function (x) {
+      var a = el('a', 'case-chip'), g = x.kind === 'Grant';
+      a.href = '#/c/' + x.id;
+      a.appendChild(el('span', 'tag ' + (g ? GR.cls : CS.cls), g ? GR.tag : CS.abbr));
+      a.appendChild(document.createTextNode(' ' + x.title));
+      box.appendChild(a);
+    });
+    return box;
+  }
+  // An update's light formatting (|Q1167 (a)), drawn safely: **bold**, *italic*, a line starting "- " in a bulleted list,
+  // a web address a link. Nothing a person wrote is ever read as HTML.
+  function inline(box, line) {
+    var re = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])|\*\*([^*\n]+)\*\*|(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, at = 0, m;
+    while ((m = re.exec(line))) {
+      var start = m.index + (m[3] ? m[3].length : 0);
+      box.appendChild(document.createTextNode(line.slice(at, start)));
+      if (m[1]) { var a = el('a', null, m[1]); a.href = m[1]; a.target = '_blank'; a.rel = 'noopener'; box.appendChild(a); }
+      else if (m[2]) box.appendChild(el('b', null, m[2]));
+      else box.appendChild(el('i', null, m[4]));
+      at = m.index + m[0].length;
+    }
+    box.appendChild(document.createTextNode(line.slice(at)));
+  }
+  function formatted(text) {
+    var box = el('div', 'note formatted'), para = null, list = null;
+    String(text).split('\n').forEach(function (l) {
+      var m = /^\s*[-•]\s+(.*)$/.exec(l);
+      if (m) { para = null; if (!list) { list = el('ul'); box.appendChild(list); } var li = el('li'); inline(li, m[1]); list.appendChild(li); }
+      else if (!l.trim()) { para = null; list = null; }
+      else { list = null; if (para) para.appendChild(el('br')); else { para = el('p'); box.appendChild(para); } inline(para, l); }
+    });
+    return box;
+  }
+  // B, I and • over a box: bold or italic around what's picked, or a bullet at the start of its lines.
+  function formatBar(ta) {
+    var bar = el('div', 'fmt-bar');
+    var wrap = function (mark) {
+      var a = ta.selectionStart, z = ta.selectionEnd, v = ta.value, mid = v.slice(a, z) || 'words';
+      ta.value = v.slice(0, a) + mark + mid + mark + v.slice(z);
+      ta.focus(); ta.setSelectionRange(a + mark.length, a + mark.length + mid.length);
+    };
+    var bullet = function () {
+      var v = ta.value, a = v.lastIndexOf('\n', ta.selectionStart - 1) + 1, z = ta.selectionEnd, lines = v.slice(a, z).split('\n');
+      var out = lines.map(function (l) { return /^\s*[-•]\s+/.test(l) ? l : '- ' + l; }).join('\n');
+      ta.value = v.slice(0, a) + out + v.slice(z);
+      ta.focus(); ta.setSelectionRange(a + out.length, a + out.length);
+    };
+    var b = button('B', 'small fmt', function () { wrap('**'); }); b.setAttribute('aria-label', 'Bold'); b.title = 'Bold';
+    var i = button('I', 'small fmt', function () { wrap('*'); }); i.setAttribute('aria-label', 'Italic'); i.title = 'Italic';
+    var u = button('•', 'small fmt', bullet); u.setAttribute('aria-label', 'Bulleted list'); u.title = 'Bulleted list';
+    bar.appendChild(b); bar.appendChild(i); bar.appendChild(u);
+    bar.appendChild(el('span', 'hint', 'A web address becomes a link by itself.'));
+    return bar;
+  }
   function setAsMember(on) { asMember = on; store('set', 'mcew-as-member', on ? '1' : '0'); drawWho(); route(); toast(on ? 'Viewing as a member.' : 'Back to the admin view.'); }
   function drawWho() {
     var w = $('who');
@@ -888,6 +947,37 @@
         c.dates.forEach(function (x) { ul.appendChild(el('li', null, shortDay(x.date) + ', ' + dayOf(x.date).getFullYear() + ' · ' + x.what)); });
         head.appendChild(ul);
       }
+      // Who runs it (|C1505, |Q1166 (a)): an admin puts people on it, or takes them off.
+      if (c.people) {
+        var rb = el('div', 'run-by');
+        rb.appendChild(el('span', 'label', 'Run by '));
+        if (!c.people.length) rb.appendChild(el('span', 'muted', isAdmin() ? 'the admins only, so far' : 'the admins'));
+        c.people.forEach(function (p) {
+          var ch = el('span', 'place', p.name + ' ');
+          if (isAdmin()) {
+            var xb = button('×', 'small link', function () {
+              act(xb, 'Taking off…', function () { return api('assignCase', { id: id, account: p.id, on: false }); }, p.name + ' is off it.').then(redraw, function () {});
+            });
+            xb.setAttribute('aria-label', 'Take ' + p.name + ' off'); ch.appendChild(xb);
+          }
+          rb.appendChild(ch);
+        });
+        if (isAdmin()) {
+          var sel = el('select', 'run-add'); sel.setAttribute('aria-label', 'Add someone');
+          var o0 = el('option', null, (c.candidates || []).length ? 'Add someone…' : 'No ' + (grant ? 'Grant curators' : 'Caseworkers') + ' to add'); o0.value = ''; sel.appendChild(o0);
+          (c.candidates || []).forEach(function (p) { var op = el('option', null, p.name); op.value = p.id; sel.appendChild(op); });
+          sel.disabled = !(c.candidates || []).length;
+          sel.addEventListener('change', function () {
+            var who = sel.value, nm = sel.options[sel.selectedIndex].textContent;
+            if (!who) return;
+            var lift = cover('Adding ' + nm + '…');
+            api('assignCase', { id: id, account: who }).then(function () { lift(); toast(nm + ' runs it now.'); redraw(); }, function (err) { lift(); toast(err.message, true); sel.value = ''; });
+          });
+          rb.appendChild(sel);
+          rb.appendChild(el('p', 'hint', 'Someone needs the ' + (grant ? 'Grant curator' : 'Caseworker') + ' role in the Accounts tab to be added.'));
+        }
+        head.appendChild(rb);
+      }
       if (can) {
         var tools = el('div', 'row');
         tools.appendChild(button('Change', 'small', function () { openCaseSheet(c); }));
@@ -940,7 +1030,7 @@
     var email = field('Email', 'email', 120, 'For this ' + noun + '\'s updates, and to contact you about it. Nothing else.', 'email');
     var first = field('First name', 'text', 40, 'So our emails can greet you by name.', 'given-name');
     var last = field('Last name (optional)', 'text', 40, 'Only its first letter shows to the people running this ' + noun + '.', 'family-name');
-    var zip = field('Zip code (optional)', 'text', 5, 'To map where interest in this ' + noun + ' comes from.', 'postal-code');
+    var zip = field('Zip code', 'text', 5, 'To map where interest in this ' + noun + ' comes from.', 'postal-code');
     zip.inputMode = 'numeric';
     form.appendChild(err);
     var go = button('Subscribe', 'primary', function () {});
@@ -980,7 +1070,7 @@
           return d.stopped || (d.meant ? 'Posted, and emailed to ' + d.sent + ' of ' + d.meant + '.' : 'Posted.');
         }).then(redraw, function () {});
       });
-      comp.appendChild(ta); comp.appendChild(lab);
+      comp.appendChild(formatBar(ta)); comp.appendChild(ta); comp.appendChild(lab);
       var pr = el('div', 'row'); pr.appendChild(post); comp.appendChild(pr);
       box.appendChild(comp);
     }
@@ -988,7 +1078,7 @@
     c.updates.forEach(function (u, i) {
       var r = el('div', 'update');
       r.appendChild(el('p', 'when', stamp(u.at)));
-      r.appendChild(el('p', 'note', u.text));
+      r.appendChild(formatted(u.text));
       if (u.changed) r.appendChild(el('p', 'muted', 'Changed ' + stamp(u.changed)));
       if (can) {
         var said = u.emailed ? 'Emailed to ' + u.sent + ' of ' + u.meant + (u.by ? ' · posted by ' + u.by : '') : 'Not emailed' + (u.by ? ' · posted by ' + u.by : '');
@@ -1000,7 +1090,7 @@
             act(sv, 'Saving…', function () { return api('editUpdate', { id: c.id, update: u.id, text: ta2.value }); }, 'Changed on the page' + (u.emailed ? ': the email already sent stays as it was.' : '.')).then(redraw, function () {});
           });
           ta2.rows = 4; ta2.maxLength = 3000; ta2.value = u.text; ta2.setAttribute('aria-label', 'The update');
-          ed.appendChild(ta2);
+          ed.appendChild(formatBar(ta2)); ed.appendChild(ta2);
           var er = el('div', 'row'); er.appendChild(sv); er.appendChild(button('Cancel', 'small', redraw)); ed.appendChild(er);
           if (u.emailed) ed.appendChild(el('p', 'hint', 'This changes the page only. The email already sent stays as it was.'));
           ua.replaceWith(ed); ta2.focus({ preventScroll: true });
@@ -1152,8 +1242,10 @@
         list.textContent = '';
         // The cases for a Caseworker, the grants for a Grant curator; both, under their names, for someone who runs both.
         var groups = [];
-        if (canCase()) groups.push(['Cases', d.cases, 'No cases yet.']);
-        if (canGrant()) groups.push(['Grants', d.grants || [], 'No grants yet.']);
+        // Only the ones this person runs (|Q1166 (a)): the backend marks those with on.
+        var runs = function (list) { return (list || []).filter(function (c) { return 'on' in c; }); };
+        if (canCase()) groups.push(['Cases', runs(d.cases), 'No cases of yours yet.']);
+        if (canGrant()) groups.push(['Grants', runs(d.grants), 'No grants of yours yet.']);
         groups.forEach(function (gp) {
         if (groups.length > 1) list.appendChild(el('h3', 'cc-group', gp[0]));
         if (!gp[1].length) list.appendChild(el('p', 'muted', gp[2]));
@@ -1581,7 +1673,7 @@
       }), 'menu-result');
       if (recorder && !/\|meeting$/.test(it.key)) menu.appendChild(rb);   // the meeting's own notes have no result
       if (recorder && live) menu.appendChild(sp(button('Report live', 'small', function () { closeMenu(); live.compose(); }), 'menu-live'));
-      if (caser) menu.appendChild(spotted(button(addLabel(), 'small', function () {
+      if (caser) menu.appendChild(spotted(button(it.cases && it.cases.length ? anotherLabel() : addLabel(), 'small', function () {
         closeMenu(); openCaseChooser('item:' + it.key, (it.item ? 'Item ' + it.item : 'This item') + (it.caseId ? ' · ' + it.caseId : '') + (it.subject ? ': ' + it.subject : ''));
       }), 'menu-case'));
       [].forEach.call(menu.children, function (b) { b.setAttribute('role', 'menuitem'); });
@@ -1595,6 +1687,8 @@
       tools.appendChild(anchor);
     }
     if (tools.children.length) right.appendChild(tools);
+    // The cases and grants it's on (|Q1169 (a)), each a link.
+    if (it.cases && it.cases.length) c.appendChild(caseChips(it.cases));
     if (it.subject) c.appendChild(el('p', 'subject', it.subject));
     var facts = [it.address, it.zoning ? 'Zoning: ' + it.zoning : '', it.representing ? 'For: ' + it.representing : '', it.presentedBy ? 'Presented by: ' + it.presentedBy : ''].filter(Boolean);
     if (facts.length) c.appendChild(el('p', 'muted facts', facts.join(' · ')));
@@ -1670,7 +1764,7 @@
       if (isAdmin() || canCase() || canGrant()) {
         var row = el('div', 'row');
         if (isAdmin()) row.appendChild(button('Change', 'small', function () { openEntry(e); }));
-        if (canCase() || canGrant()) row.appendChild(button(on.length ? addLabel().replace(/^Add to a /, 'Add to another ').replace(' or grant', ' or grant') : addLabel(), 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
+        if (canCase() || canGrant()) row.appendChild(button(on.length ? anotherLabel() : addLabel(), 'small', function () { openCaseChooser('ev:' + e.id, e.title + ', ' + shortDay(e.date)); }));
         c.appendChild(row);
       }
       if (focus) { state.open[e.key] = true; state.focus = focus; }
@@ -2139,6 +2233,8 @@
     body.appendChild(t);
     body.appendChild(el('p', 'muted doc-meta', [kindOf(x.name), sizeOf(x.size), 'shared by ' + x.by, shortDay(new Date(x.at).toISOString().slice(0, 10))].join(' · ')));
     if (x.via) body.appendChild(el('p', 'doc-via', 'From its watershed, ' + x.via));
+    var onC = (x.cases || []).filter(function (cs) { return !cs.closed; });
+    if (onC.length) body.appendChild(caseChips(onC));   // the cases and grants it's on (|Q1169 (a))
     if (x.note) {
       // Two lines, then "read more…" (your Dec 9 note); a tap shows it all.
       var note = el('p', 'doc-note', x.note);
@@ -2155,7 +2251,7 @@
     var onCase = (canCase() || canGrant()) && x.state === 'Approved';   // Add to a case, or a grant (|S10-P4)
     if (admin || (x.mine && x.state === 'Waiting') || onCase) {
       var acts = el('div', 'c-acts');
-      if (onCase) acts.appendChild(button(addLabel(), 'small link', function () { openCaseChooser('doc:' + x.id, x.title); }));
+      if (onCase) acts.appendChild(button(onC.length ? anotherLabel() : addLabel(), 'small link', function () { openCaseChooser('doc:' + x.id, x.title); }));
       if (admin) acts.appendChild(button(x.state === 'Waiting' ? 'Approve…' : 'Places', 'small link', function () { openDocSheet({ mode: 'edit', doc: x }, redraw); }));
       // Remove, for an admin and for a member's own while it waits (|S0-U21: plain, formal words on buttons).
       var rm = button('Remove', 'small link', function () {
@@ -2393,9 +2489,7 @@
   function libRow(x, redraw) {
     var r = docRow(x, redraw), chips = el('div', 'chips');
     x.places.forEach(function (p) { chips.appendChild(el('span', 'place', placeLabel(p))); });
-    (x.cases || []).forEach(function (c) {   // the cases and grants it's on (|C1495), each a link
-      var a = el('a', 'place on-case-chip', (c.kind === 'Grant' ? 'Grant: ' : 'Case: ') + c.title); a.href = '#/c/' + c.id; chips.appendChild(a);
-    });
+
     var meta = r.querySelector('.doc-meta');
     meta.parentNode.insertBefore(chips, meta.nextSibling);
     return r;

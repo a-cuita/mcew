@@ -101,37 +101,38 @@ check('public needs it on the case', /isn't on this case/.test(api('docPublic', 
 
 // Subscribing, with no account (|Q1148, |Q1161).
 const before = mail.length;
-check('a first name is needed; a zip code is 5 numbers', /first name/.test(api('subscribe', { id: k1, email: 'pat@example.org' }).error) &&
-  /5 numbers/.test(api('subscribe', { id: k1, email: 'pat@example.org', first: 'Pat', zip: '3610' }).error) && /email address/.test(api('subscribe', { id: k1, email: 'pat', first: 'Pat' }).error), null);
+check('a first name and a zip code are needed (your note on |C1497); a zip code is 5 numbers', /first name/.test(api('subscribe', { id: k1, email: 'pat@example.org' }).error) &&
+  /Type your zip code/.test(api('subscribe', { id: k1, email: 'pat@example.org', first: 'Pat' }).error) &&
+  /5 numbers/.test(api('subscribe', { id: k1, email: 'pat@example.org', first: 'Pat', zip: '3610' }).error) && /email address/.test(api('subscribe', { id: k1, email: 'pat', first: 'Pat' , zip: '36108' }).error), null);
 const s1 = api('subscribe', { id: k1, email: ' Pat@Example.org ', first: ' Pat ', last: 'Lee', zip: '36104' });
 const cm = mail[mail.length - 1], subs = () => book.sheets.Subscribers.data.slice(1), pat = () => subs().find(r => r[2] === 'pat@example.org');
 check('subscribe: a confirming email to that address, from HABO\'s; the answer names HABO\'s address to look for (|C1497) and not theirs', s1.ok && s1.data.from === 'sender@example.org' && JSON.stringify(s1).indexOf('pat@') === -1 && mail.length === before + 1 &&
   cm.to === 'pat@example.org' && /sender@example\.org/.test(cm.from) && cm.subject === 'Confirm: updates on Newtown waste facility', cm);
 const tok = (cm.body.match(/#\/s\/confirm\/([0-9a-f]{32})/) || [])[1];
 check('…its link goes to the site, with the case\'s name and what we do with the data', !!tok && cm.body.indexOf('https://example.org/mcew/#/s/confirm/' + tok) !== -1 && /^Hi Pat,/.test(cm.body) &&
-  /your email is for this case's updates and to contact you about it, only/.test(cm.body) && /only your last initial shows/.test(cm.body) && /zip code maps where interest/.test(cm.body), cm.body);
+  /your email is for this case's updates and to contact you about it, only/.test(cm.body) && /only its first letter shows to the people running this case/.test(cm.body) && /your zip code, to map where interest in the case comes from/.test(cm.body), cm.body);
 check('…kept as Waiting, with its zip code as text, from the Site', pat()[6] === 'Waiting' && pat()[5] === "'36104" && pat()[8] === 'Site' && pat()[7] === tok, pat());
 check('not subscribed until confirmed: a Caseworker sees 0, and 1 waiting', api('case', { id: k1, token: sam }).data.case.subscribers.subscribed === 0 && api('case', { id: k1, token: sam }).data.case.subscribers.waiting === 1, null);
 const cf = api('confirmSub', { sub: tok });
 check('Confirm: subscribed, and the page learns the case', cf.ok && cf.data.title === 'Newtown waste facility' && cf.data.id === k1 && pat()[6] === 'Subscribed', cf);
 check('a link that isn\'t one: refused', /isn't one MCEW knows/.test(api('confirmSub', { sub: 'f'.repeat(32) }).error) && /isn't one MCEW knows/.test(api('unsubscribe', { sub: 'nope' }).error), null);
 // In the preview, links go back to the preview.
-const pv = JSON.parse(g.apiRun(JSON.stringify({ action: 'subscribe', id: k1, email: 'bo@example.org', first: 'Bo' })));
+const pv = JSON.parse(g.apiRun(JSON.stringify({ action: 'subscribe', id: k1, email: 'bo@example.org', first: 'Bo', zip: '36108' })));
 const pm = mail[mail.length - 1], bo = () => subs().find(r => r[2] === 'bo@example.org');
 const btok = (pm.body.match(/go=s%2Fconfirm%2F([0-9a-f]{32})/) || [])[1];
 check('subscribed in the preview: its link opens the preview at the confirm page, and it\'s kept as Preview', pv.ok && !!btok && pm.body.indexOf(PREVIEW + '&go=s%2Fconfirm%2F' + btok) !== -1 && bo()[8] === 'Preview', pm.body);
 api('confirmSub', { sub: btok });
-api('subscribe', { id: k1, email: 'bo@example.org', first: 'Bo' });
+api('subscribe', { id: k1, email: 'bo@example.org', first: 'Bo' , zip: '36108' });
 const am = mail[mail.length - 1];
 check('subscribing again when subscribed: an email saying so, with its Unsubscribe link', am.subject === 'You\'re already subscribed: Newtown waste facility' && /s%2Fstop%2F[0-9a-f]{32}/.test(am.body) && bo()[6] === 'Subscribed', am);
-api('subscribe', { id: k1, email: 'bo@example.org', first: 'Bo' });
-check('a 4th try in an hour for one email: refused', /3 tries in an hour/.test(api('subscribe', { id: k1, email: 'bo@example.org', first: 'Bo' }).error), null);
+api('subscribe', { id: k1, email: 'bo@example.org', first: 'Bo' , zip: '36108' });
+check('a 4th try in an hour for one email: refused', /3 tries in an hour/.test(api('subscribe', { id: k1, email: 'bo@example.org', first: 'Bo' , zip: '36108' }).error), null);
 api('subscribe', { id: k1, email: 'cy@example.org', first: 'Cy', last: 'dee', zip: '36104' });
 api('confirmSub', { sub: subs().find(r => r[2] === 'cy@example.org')[7] });
 const sw = api('case', { id: k1, token: sam }).data.case.subscribers;
 check('a Caseworker sees each as first name and last initial with zip code, a count by zip code, and no emails',
-  sw.subscribed === 3 && sw.list.map(x => x.name + ' ' + x.zip).join(' / ') === 'Bo  / Cy D. 36104 / Pat L. 36104' &&
-  sw.byZip.map(z => z.zip + ':' + z.n).join(' ') === '36104:2 No zip code:1' && JSON.stringify(sw).indexOf('@') === -1, sw);
+  sw.subscribed === 3 && sw.list.map(x => x.name + ' ' + x.zip).join(' / ') === 'Bo 36108 / Cy D. 36104 / Pat L. 36104' &&
+  sw.byZip.map(z => z.zip + ':' + z.n).join(' ') === '36104:2 36108:1' && JSON.stringify(sw).indexOf('@') === -1, sw);
 check('a member sees no subscribers', !('subscribers' in api('case', { id: k1, token: ana }).data.case), null);
 
 // An update, and its emails (|Q1151 (a)).
@@ -145,6 +146,16 @@ const patMail = sentNow.find(m => m.to === 'pat@example.org'), boMail = sentNow.
 check('…each with the update, the case\'s link, why they get it, and their own Unsubscribe', /^Hi Pat,\n\n121 Disposal withdrew/.test(patMail.body) && patMail.body.indexOf('https://example.org/mcew/#/c/' + k1) !== -1 &&
   /because you subscribed to updates on "Newtown waste facility"/.test(patMail.body) && patMail.body.indexOf('#/s/stop/' + tok) !== -1 && boMail.body.indexOf(PREVIEW + '&go=c%2F' + k1) !== -1 &&
   boMail.body.indexOf('s%2Fstop%2F' + btok) !== -1 && patMail.body.indexOf(btok) === -1, patMail.body);
+check('the email carries a formatted part too, and its plain words', /<p>121 Disposal withdrew/.test(patMail.html) && /Unsubscribe, with one tap<\/a>/.test(patMail.html), patMail.html);
+// Light formatting (|Q1167 (a)): bold, italic, a list, a link; plain words for mail that shows text only.
+const f0 = mail.length;
+api('postUpdate', { token: sam, id: k1, text: 'The hearing is **Jan 21**, *at 5 PM*.\n- Bring a neighbor\n- Wear green\nhttps://example.org/agenda.', email: true });
+const fm = mail.slice(f0).find(m => m.to === 'pat@example.org');
+check('a formatted update: bold, italic, a bulleted list and a link in the email\'s formatted part', /<b>Jan 21<\/b>/.test(fm.html) && /<i>at 5 PM<\/i>/.test(fm.html) &&
+  /<ul><li>Bring a neighbor<\/li><li>Wear green<\/li><\/ul>/.test(fm.html) && /<a href="https:\/\/example.org\/agenda">https:\/\/example.org\/agenda<\/a>\./.test(fm.html), fm.html);
+check('…and its plain words: no marks, the list with •', /The hearing is Jan 21, at 5 PM\.\n• Bring a neighbor\n• Wear green\nhttps:\/\/example.org\/agenda\./.test(fm.body), fm.body);
+check('a < in an update is shown as written, never as a tag', /&lt;script&gt;/.test(g.htmlOf_('<script>x</script>')), g.htmlOf_('<script>x</script>'));
+api('removeUpdate', { token: sam, id: k1, update: api('case', { id: k1, token: sam }).data.case.updates[0].id });
 pg = api('case', { id: k1, token: sam }).data.case;
 check('on its page: the update, with Sent 3 of 3 for a Caseworker', pg.updates.length === 1 && pg.updates[0].sent === 3 && pg.updates[0].meant === 3 && pg.updates[0].emailed === true && pg.updates[0].by === 'Sam S.', pg.updates);
 check('…and for anyone, its words and time only', (u => u.text === '121 Disposal withdrew its application before the Board of Adjustment.' && !('sent' in u) && !('by' in u))(api('case', { id: k1 }).data.case.updates[0]), null);
@@ -165,7 +176,7 @@ check('a removed update can\'t be changed', /isn't on the page/.test(api('editUp
 const un = api('unsubscribe', { sub: tok });
 check('Unsubscribe: one tap, and the page learns the case', un.ok && un.data.title === 'Newtown waste facility' && pat()[6] === 'Unsubscribed', un);
 // Gmail stops partway (its daily cap): the update says how many, and Send the rest sends the others.
-api('subscribe', { id: k1, email: 'di@example.org', first: 'Di' }); api('confirmSub', { sub: subs().find(r => r[2] === 'di@example.org')[7] });
+api('subscribe', { id: k1, email: 'di@example.org', first: 'Di' , zip: '36108' }); api('confirmSub', { sub: subs().find(r => r[2] === 'di@example.org')[7] });
 g.__clock(NOW + 3 * 3600e3);
 const real = g.Gmail.Users.Messages.send;
 let n = 0;
@@ -195,7 +206,7 @@ check('the agenda to pick from carries each item\'s address', api('items', { tok
 book.sheets.Cases.data[0] = book.sheets.Cases.data[0].slice(0, 9);   // a Cases tab from before round 2
 g.caseHeadDone_ = false;
 api('cases', {});
-check('a Cases tab from before round 2 gains Deadline, Amount and Dates at its end', book.sheets.Cases.data[0].slice(9).join('|') === 'Deadline|Amount|Dates', book.sheets.Cases.data[0]);
+check('a Cases tab from before round 2 gains Deadline, Amount, Dates and People at its end', book.sheets.Cases.data[0].slice(9).join('|') === 'Deadline|Amount|Dates|People', book.sheets.Cases.data[0]);
 check('a Caseworker can\'t make a grant', /Only a Grant curator or an admin/.test(api('saveCase', { token: sam, kind: 'Grant', title: 'X' }).error), null);
 acct('ana@example.org')[3] = 'Grant curator';
 const anaMe = api('me', { token: ana }).data.me;
@@ -221,9 +232,9 @@ check('a Caseworker doesn\'t run grants, and a Grant curator doesn\'t run cases'
   /Only a Caseworker/.test(api('postUpdate', { token: ana, id: k1, text: 'x' }).error) && /Only a Caseworker/.test(api('tagCase', { token: ana, id: k1, target: 'ev:' + ev }).error), null);
 check('a Grant curator puts a document on the grant; the chooser marks it on the grant only for them', api('tagCase', { token: ana, id: gr, target: 'doc:' + d1 }).ok &&
   api('cases', { token: ana, target: 'doc:' + d1 }).data.grants[0].on === true && !('on' in api('cases', { token: ana, target: 'doc:' + d1 }).data.cases[0]), null);
-api('subscribe', { id: gr, email: 'eve@example.org', first: 'Eve' });
+api('subscribe', { id: gr, email: 'eve@example.org', first: 'Eve' , zip: '36108' });
 const gm = mail[mail.length - 1];
-check('subscribing to a grant: its email speaks of the grant', gm.subject === 'Confirm: updates on Section 319 grants' && /your email is for this grant's updates/.test(gm.body) && /the people running this grant/.test(gm.body), gm.body);
+check('subscribing to a grant: its email speaks of the grant', gm.subject === 'Confirm: updates on Section 319 grants' && /your email is for this grant's updates/.test(gm.body) && /the people running this grant/.test(gm.body) && /interest in the grant comes from/.test(gm.body), gm.body);
 api('confirmSub', { sub: subs().find(r => r[2] === 'eve@example.org')[7] });
 const gp = api('postUpdate', { token: ana, id: gr, text: 'The webinar is recorded.', email: true }).data;
 const gu = mail[mail.length - 1];
@@ -232,10 +243,32 @@ check('a change: deadline Open, the dates gone', api('saveCase', { token: ana, i
   api('cases', {}).data.grants[0].deadline === 'Open' && api('cases', {}).data.grantDates.length === 0, grRow());
 acct('ana@example.org')[3] = 'Member';
 
+// The calendar's one answer carries the cases (your note, Dec 23); a meeting's items name the cases they're on (|Q1169 (a)).
+const cal = api('meetings', {}).data;
+check('the calendar\'s answer: the meetings, and the cases and grants with them', Array.isArray(cal.meetings) && cal.cases && cal.cases.cases.some(c => c.id === k1) && Array.isArray(cal.cases.grants), Object.keys(cal));
+const boa = api('meeting', { body: 'Board of Adjustment', date: '2026-12-17' }).data.items;
+check('a meeting\'s item names its cases, by docket number or by hand', boa.find(i => i.item === '3').cases.map(c => c.title).join() === 'Newtown waste facility' &&
+  api('meeting', { body: 'City Council', date: '2026-12-01' }).data.items.find(i => i.item === '7').cases.some(c => c.id === k1), boa.map(i => i.cases));
+
+// Who runs a case (|C1505, |Q1166 (a)): an admin, or those put on it; whoever makes one is on it.
+check('Sam made the case, so Sam runs it', caseRow()[12] === acct('sam@example.org')[0] && api('case', { id: k1, token: sam }).data.can === true &&
+  api('case', { id: k1, token: sam }).data.case.people.map(p => p.name).join() === 'Sam S.', caseRow()[12]);
+acct('kim@example.org')[3] = 'Caseworker';
+check('another Caseworker, not on it, can\'t run it: no tools, refused', api('case', { id: k1, token: kim }).data.can === false &&
+  /Only the Caseworkers on this case, or an admin/.test(api('postUpdate', { token: kim, id: k1, text: 'x' }).error) &&
+  !('on' in api('cases', { token: kim, target: 'ev:' + ev }).data.cases.find(c => c.id === k1)), null);
+check('only an admin says who runs it', /Only an admin can say who runs/.test(api('assignCase', { token: sam, id: k1, account: acct('kim@example.org')[0] }).error), null);
+const cand = api('case', { id: k1, token: A }).data.case.candidates;
+check('an admin sees who may be put on it: Caseworkers not on it yet, not the admins', cand.map(x => x.name).join() === 'Kim K.', cand);
+check('an admin puts Kim on it: Kim runs it now', api('assignCase', { token: A, id: k1, account: acct('kim@example.org')[0] }).ok && api('case', { id: k1, token: kim }).data.can === true &&
+  api('postUpdate', { token: kim, id: k1, text: 'From Kim.' }).ok, caseRow()[12]);
+check('someone without the role can\'t be put on it', /needs the Caseworker role first/.test(api('assignCase', { token: A, id: k1, account: acct('ana@example.org')[0] }).error), null);
+check('…and taken off: Kim can\'t run it again', api('assignCase', { token: A, id: k1, account: acct('kim@example.org')[0], on: false }).ok && api('case', { id: k1, token: kim }).data.can === false, caseRow()[12]);
+
 // Closing.
 check('a member can\'t close it', /Only a Caseworker/.test(api('closeCase', { token: ana, id: k1 }).error), null);
 check('closed: off the home page, its page kept, saying Closed; no subscribing, no updates', api('closeCase', { token: sam, id: k1 }).ok && !api('cases', {}).data.cases.some(c => c.id === k1) &&
-  api('case', { id: k1 }).data.case.state === 'Closed' && /closed/.test(api('subscribe', { id: k1, email: 'ed@example.org', first: 'Ed' }).error) &&
+  api('case', { id: k1 }).data.case.state === 'Closed' && /closed/.test(api('subscribe', { id: k1, email: 'ed@example.org', first: 'Ed' , zip: '36108' }).error) &&
   /closed/.test(api('postUpdate', { token: sam, id: k1, text: 'x' }).error), null);
 check('Reopen: back on the home page', api('closeCase', { token: sam, id: k1, closed: false }).ok && api('cases', {}).data.cases.some(c => c.id === k1), null);
 check('a change: its title and docket numbers', api('saveCase', { token: sam, id: k1, title: 'Newtown waste facility, 1401 N Decatur', summary: 'x', dockets: 'BD-2026-070' }).ok &&
