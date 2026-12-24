@@ -10,6 +10,7 @@ on:
     paths: ['tools/share-cards.js', '.github/workflows/share-cards.yml', 'test/share-data.json']
 permissions:
   contents: write
+  pages: write
 concurrency:
   group: share-pages-${{ github.ref }}
   cancel-in-progress: false
@@ -50,3 +51,9 @@ jobs:
           git commit -m "Share pages: $(git diff --cached --name-only | grep -c 'index.html$') page(s) changed"
           git pull --rebase origin main
           git push origin HEAD:main
+          # GitHub doesn't build the site again for this job's own commit (it's made with the job's token), so ask it to.
+          curl -fsS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/pages/builds" > /dev/null
+          echo "Asked GitHub to build the site again."
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
