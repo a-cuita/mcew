@@ -1011,10 +1011,22 @@
       bar.setAttribute('aria-label', c.title + ': back to the top');
       bar.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
       v.insertBefore(bar, v.firstChild);
-      bar.style.top = (document.querySelector('.top').offsetHeight + 6) + 'px';
-      // Fixed over the page, so showing it moves nothing (|C1516); shown once the title has scrolled under the header.
-      if (window.IntersectionObserver) new IntersectionObserver(function (es) { bar.hidden = es[0].isIntersecting || !bar.isConnected; },
-        { rootMargin: '-' + document.querySelector('.top').offsetHeight + 'px 0px 0px 0px' }).observe(head.querySelector('h1'));
+      // Fixed over the page, so showing it moves nothing (|C1516); shown only once the title has scrolled under the header.
+      // Worked out from where the title is, each frame it scrolls: a quick scroll back up could leave it showing at the top
+      // of the page on a laptop (Dec 24), when it went by the first of several notices of the title coming and going.
+      var title = head.querySelector('h1'), ticking = false;
+      var place = function () {
+        ticking = false;
+        if (!bar.isConnected) { window.removeEventListener('scroll', onMove); window.removeEventListener('resize', onMove); return; }
+        var topH = document.querySelector('.top').offsetHeight;
+        bar.style.top = (topH + 6) + 'px';
+        var gone = title.getBoundingClientRect().bottom <= topH;
+        if (bar.hidden === gone) bar.hidden = !gone;
+      };
+      var onMove = function () { if (!ticking) { ticking = true; requestAnimationFrame(place); } };
+      window.addEventListener('scroll', onMove, { passive: true });
+      window.addEventListener('resize', onMove);
+      place();
       var shared = focus === 'subscribe', sub = open ? subscribeBox(c, shared) : null;
       if (sub) v.appendChild(sub);
       v.appendChild(updatesBox(c, can, open, redraw));

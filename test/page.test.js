@@ -1338,6 +1338,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
     await pg.click('#casebar'); await pg.waitForFunction(() => scrollY === 0);
     check('…a tap on it goes back to the top', (await pg.evaluate(() => scrollY)) === 0, null);
+    await pg.waitForTimeout(120);
+    check('…and back at the top, the bar is gone (it stayed there on a laptop, Dec 24)', await pg.isHidden('#casebar'), null);
+    // A laptop's window: scrolled down and quickly back up, the bar comes and goes with the title.
+    await pg.setViewportSize({ width: 1440, height: 860 });
+    await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
+    await pg.evaluate(async () => { for (let y = scrollY; y > 0; y -= 400) { scrollTo(0, y); await new Promise(r => requestAnimationFrame(r)); } scrollTo(0, 0); });
+    await pg.waitForTimeout(120);
+    check('…on a laptop\'s window too: scrolled quickly back to the top, no bar', await pg.isHidden('#casebar'), null);
+    await pg.setViewportSize({ width: 390, height: 844 });
     await pg.click('.on-case .doc .toggle');
     await pg.waitForFunction(() => /Public on this page: on/.test(document.querySelector('.on-case .doc').textContent));
     check('Public on this page: on', (await pg.getAttribute('.on-case .doc .toggle', 'aria-pressed')) === 'true', null);
