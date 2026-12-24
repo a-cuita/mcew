@@ -13,7 +13,8 @@ swap(/<link rel="stylesheet" href="style\.css[^"]*">/, '<style>\n' + read('style
 swap(/<script src="config\.js[^"]*"><\/script>/, '<script>\nwindow.MCEW_RUN = true;\nwindow.MCEW_LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";\n' +
   'window.MCEW_SHEDS = ' + inline(JSON.stringify(JSON.parse(read('watersheds.json')))) + ';\n</script>');
 swap(/<script src="sheds\.js[^"]*"><\/script>/, '<script>\n' + inline(read('sheds.js')) + '\n</script>');
-swap(/<script src="app\.js[^"]*"><\/script>/, '<script>\n' + inline(read('app.js')) + '\n</script>');
+// The QR library (|Q1179), in the page too, since the preview has no files beside it.
+swap(/<script src="app\.js[^"]*"><\/script>/, '<script>\n' + inline(read('vendor/qrcode-generator-1.4.4/qrcode.js')) + '\n</script>\n<script>\n' + inline(read('app.js')) + '\n</script>');
 swap(/<body>/, '<body>\n<div class="preview-bar">Preview, on the dev link: only you can open it. It reads the live docket, and what you do here (a comment, a pin) goes in the live community Sheet.</div>');
 const out = path.join(ROOT, 'backend', 'Preview.html');
 fs.writeFileSync(out, html);

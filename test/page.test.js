@@ -1397,6 +1397,49 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.case-talk .wall');
     check('signed out again: "2 comments so far.", their words kept for members', /2 comments so far\./.test(await pg.textContent('.case-talk')) && !/When does the Board/.test(await pg.textContent('.case-talk')), await pg.textContent('.case-talk'));
     await ctx.close();
+    // Share (|Q1178–|Q1180): for everyone; its menu, the QR code in it (|Q1179), and its link opening the page at Subscribe.
+    ({ pg, ctx, errs } = await open(b, true));
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: SITE.replace(/\/$/, '') });
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.share-btn');
+    await pg.click('.share-btn'); await pg.waitForSelector('#sharesheet:not([hidden]) .share-opt');
+    const opts = await pg.$$eval('#sharesheet .share-opt', a => a.map(x => x.textContent));
+    check('signed out, Share on a case\'s page: "Share this case", its name, and the choices, the QR code first', (await pg.textContent('#sh-head')) === 'Share this case' &&
+      (await pg.textContent('#sharesheet .sh-what')) === 'Newtown waste facility' && opts.join('|') === 'Show QR code|Text message|Email|Facebook|WhatsApp|X|Copy link', opts);
+    const hrefs = await pg.$$eval('#sharesheet a.share-opt', a => a.map(x => x.getAttribute('href'))), shareUrl = SITE + '?follow=' + kid;
+    const dec = hrefs.map(h => decodeURIComponent(h));
+    check('…each carries the link (?follow=) and says what it is', hrefs[0].startsWith('sms:?&body=') && dec[0].includes('Follow the case "Newtown waste facility" on MCEW') && dec[0].endsWith(shareUrl) &&
+      hrefs[1].startsWith('mailto:?subject=') && dec[1].includes('subject=Follow the case "Newtown waste facility"') && dec[1].endsWith(shareUrl) &&
+      hrefs[2] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(shareUrl) && hrefs[3].startsWith('https://wa.me/?text=') && dec[3].endsWith(shareUrl) &&
+      hrefs[4].startsWith('https://twitter.com/intent/tweet?text=') && dec[4].endsWith('&url=' + shareUrl), dec);
+    check('…the apps open in a new tab; no "Other apps" where the browser has no share menu of its own', (await pg.getAttribute('#sharesheet a.share-opt >> nth=2', 'target')) === '_blank' && !opts.includes('Other apps'), null);
+    await pg.click('#sharesheet .share-opt >> text=Copy link'); await pg.waitForSelector('#toast.show');
+    check('Copy link: "Link copied.", the link on the clipboard', (await pg.textContent('#toast')) === 'Link copied.' && (await pg.evaluate(() => navigator.clipboard.readText())) === shareUrl, await pg.textContent('#toast'));
+    await pg.click('#sharesheet .share-opt >> text=Show QR code'); await pg.waitForSelector('#sharesheet canvas.qr');
+    const qr = await pg.$eval('#sharesheet canvas.qr', cv => { const x = cv.getContext('2d'); const px = (a, b) => x.getImageData(a, b, 1, 1).data[0];
+      return { w: cv.width, h: cv.height, shown: cv.getBoundingClientRect().width, corner: px(5, 5), finder: px(4 * 8 + 4, 4 * 8 + 4), data: cv.toDataURL('image/png') }; });
+    check('Show QR code: a large code, white round its edge, its corner square dark, and Save picture and Back', qr.w >= 200 && qr.h > qr.w && qr.corner === 255 && qr.finder === 0 &&
+      qr.shown <= 320 && /Point a phone's camera at it/.test(await pg.textContent('#sharesheet')) && !!(await pg.$('#sharesheet .btn >> text=Save picture')), [qr.w, qr.h, qr.shown, qr.corner, qr.finder]);
+    if (process.env.QR_OUT) fs.writeFileSync(process.env.QR_OUT, Buffer.from(qr.data.split(',')[1], 'base64'));
+    await shot(pg, '24c-share-qr');
+    await pg.click('#sharesheet .btn >> text=Back'); await pg.waitForSelector('#sharesheet .share-opts');
+    check('…Back: the menu again', (await pg.$$('#sharesheet .share-opt')).length === 7, null);
+    await pg.click('#sharesheet .x');
+    await ctx.close();
+    // Where the browser has a share menu of its own (a phone): Other apps hands it the title, the words and the link.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.addInitScript(() => { navigator.share = d => { window.__shared = d; return Promise.resolve(); }; });
+    await pg.goto(SITE + '#/c/' + kid); await pg.reload(); await pg.waitForSelector('.share-btn');
+    await pg.click('.share-btn'); await pg.click('#sharesheet .share-opt >> text=Other apps');
+    const handed = await pg.evaluate(() => window.__shared);
+    check('Other apps, on a phone: the phone\'s own menu gets the link and the words', !!handed && handed.url === SITE + '?follow=' + kid && /^Follow the case "Newtown waste facility"/.test(handed.text), handed);
+    await ctx.close();
+    // The shared link: the page at Subscribe, open, with no box focused.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '?follow=' + kid); await pg.waitForSelector('.sub-form');
+    check('the shared link opens the case\'s page with Subscribe open, nothing focused, at #/c/…/subscribe', !(await pg.$('.sub-open')) && await pg.isVisible('.sub-form') &&
+      (await pg.evaluate(() => location.hash)) === '#/c/' + kid + '/subscribe' && (await pg.evaluate(() => document.activeElement.tagName)) !== 'INPUT', await pg.evaluate(() => location.href));
+    check('sharing: no page errors', errs.length === 0, errs);
+    await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('#view .btn >> text=Close the case');
@@ -1404,6 +1447,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('#view .btn >> text=Close the case');
     await pg.waitForSelector('#view .btn >> text=Reopen');
     check('Close the case: it says it\'s closed; no Subscribe, no box to post', /This case is closed: no more updates are coming\./.test(await pg.textContent('#view > .card')) && !(await pg.$('.sub-form')) && !(await pg.$('[data-guide="case-post"]')), null);
+    check('…and no Share, since it can\'t be subscribed to', !(await pg.$('.share-btn')), null);
     await pg.goto(SITE + '#/'); await pg.waitForSelector('[data-guide="cases"]:not([hidden])');
     check('…and on the home page, a Caseworker sees "No cases yet" with New case', /No cases yet/.test(await pg.textContent('[data-guide="cases"]')), null);
     accounts.find(r => r[1] === 'ana@example.org')[3] = 'Member';
@@ -1527,6 +1571,17 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForSelector('#view h1');
     check('…and that link, in the preview: "You\'re subscribed"', (await pg.textContent('#view h1')) === 'You\'re subscribed', await pg.textContent('#view'));
     check('the preview\'s links: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    // Share in the preview (|Q1178): the preview's own link, at Subscribe; and the QR code from the copy inside the page.
+    ({ pg, ctx, errs } = await open(b, false, { preview: true, go: 'c/' + kid + '/subscribe' }));
+    await pg.waitForSelector('.sub-form');
+    check('the preview at ?go=c/…/subscribe: Subscribe open', !(await pg.$('.sub-open')) && await pg.isVisible('.sub-form'), null);
+    await pg.click('.share-btn'); await pg.waitForSelector('#sharesheet:not([hidden]) .share-opt');
+    const pvh = decodeURIComponent(await pg.getAttribute('#sharesheet a.share-opt >> nth=0', 'href'));
+    check('…its Share hands out the preview\'s link', pvh.endsWith(PV + '&go=' + encodeURIComponent('c/' + kid + '/subscribe')) || pvh.endsWith(PV + '&go=c/' + kid + '/subscribe'), pvh);
+    await pg.click('#sharesheet .share-opt >> text=Show QR code'); await pg.waitForSelector('#sharesheet canvas.qr');
+    check('…and the QR code shows, from the copy inside the page', !!(await pg.$('#sharesheet canvas.qr')), null);
+    check('sharing in the preview: no page errors', errs.length === 0, errs);
     await ctx.close();
   } catch (e) { fail++; console.log('FAIL crashed: ' + String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); }
   await b.close();

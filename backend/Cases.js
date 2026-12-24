@@ -211,6 +211,7 @@ function case_(req) {
     updates: ups, dated: dated, docs: files, docsHidden: hidden };
   if (kind === GRANT_KIND) { out.deadline = deadlineOf_(c.Deadline); out.amount = String(c.Amount || ''); out.dates = datesOf_(c.Dates); }
   if (can) out.subscribers = subscribersOf_(id);
+  out.share = shareLink_(id);
   // How many comments it has (|Q1175 (a)): shown to everyone; their words need a sign-in.
   out.comments = rows_(TAB.comments).filter(function (x) { return x.Item === 'cs|' + id && !isHidden_(x); }).length;
   // Who runs it (|Q1166 (a)): for those who run it; an admin also gets who may be put on it, with Add someone.
@@ -358,6 +359,13 @@ function caseLink_(via, path) {
   var pv = String(local_().PREVIEW_URL || '');
   if (via === 'Preview' && pv) return pv + (pv.indexOf('?') === -1 ? '?' : '&') + 'go=' + encodeURIComponent(path);
   return (local_().SITE_URL || '') + '#/' + path;
+}
+// The link Share hands out (|Q1178 (a)): the page, with Subscribe open. On the site it's ?follow=K…, which comes through
+// where a # might not (an app can drop what follows one); in the preview, the preview's own link (?go=).
+function shareLink_(id) {
+  if (via_ === 'Preview' && String(local_().PREVIEW_URL || '')) return caseLink_(via_, 'c/' + id + '/subscribe');
+  var site = String(local_().SITE_URL || '').replace(/#.*$/, '');
+  return site + (site.indexOf('?') === -1 ? '?' : '&') + 'follow=' + id;
 }
 // What we do with what a subscriber gives us (|Q1161, your words): said under each box on the page, and here in every email.
 function keptFor_(noun) {

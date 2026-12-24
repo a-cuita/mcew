@@ -981,16 +981,18 @@
         }
         head.appendChild(rb);
       }
+      var tools = el('div', 'row');
       if (can) {
-        var tools = el('div', 'row');
         tools.appendChild(button('Change', 'small', function () { openCaseSheet(c); }));
         var cl = button(open ? 'Close the ' + noun : 'Reopen', 'small', function () {
           if (open && !confirm('Close this ' + noun + '? It leaves the home page, its page stays, and no more updates can be posted. You can reopen it.')) return;
           act(cl, open ? 'Closing…' : 'Reopening…', function () { return api('closeCase', { id: id, closed: open }); }, open ? 'Closed.' : 'Reopened.').then(redraw, function () {});
         });
         tools.appendChild(cl);
-        head.appendChild(tools);
       }
+      // Share, for everyone (|Q1178 (a), |Q1180 (a)), while it can be subscribed to.
+      if (open && c.share) tools.appendChild(button('Share', 'small share-btn', function () { openShare(c); }));
+      if (tools.firstChild) head.appendChild(tools);
       // As the title card scrolls away, a bar with the case's name stays at the top; a tap on it goes back up (|C1501).
       var bar = el('button', 'casebar'); bar.type = 'button'; bar.id = 'casebar'; bar.hidden = true;
       bar.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
@@ -1003,21 +1005,25 @@
       // Fixed over the page, so showing it moves nothing (|C1516); shown once the title has scrolled under the header.
       if (window.IntersectionObserver) new IntersectionObserver(function (es) { bar.hidden = es[0].isIntersecting || !bar.isConnected; },
         { rootMargin: '-' + document.querySelector('.top').offsetHeight + 'px 0px 0px 0px' }).observe(head.querySelector('h1'));
-      if (open) v.appendChild(subscribeBox(c));
+      var shared = focus === 'subscribe', sub = open ? subscribeBox(c, shared) : null;
+      if (sub) v.appendChild(sub);
       v.appendChild(updatesBox(c, can, open, redraw));
-      v.appendChild(talkBox(c, focus));
+      v.appendChild(talkBox(c, shared ? '' : focus));
       v.appendChild(onCaseBox(c, can, redraw));
       if (can) v.appendChild(subscribersBox(c));
+      if (shared && sub) setTimeout(function () { sub.scrollIntoView({ block: 'start' }); window.scrollBy(0, -(document.querySelector('.top').offsetHeight + 60)); }, 0);
     }, function (err) { liftCase(); failed(head, err); });
   }
   // Subscribe to updates on this case (|Q1148): no account needed. Each box says why we ask (|Q1161, your words).
-  function subscribeBox(c) {
+  function subscribeBox(c, openNow) {
     var box = spotted(el('section', 'card subscribe'), 'case-subscribe'), noun = c.kind === 'Grant' ? 'grant' : 'case';
     // Folded until it's wanted (|C1501): one button, which opens the form where it is.
     // No box is focused for you, so a phone's keyboard comes up only when you tap one (|C1517).
     var open = button('Subscribe to updates on this ' + noun, 'primary sub-open', function () { open.remove(); inner.hidden = false; });
     box.appendChild(open);
     var inner = el('div', 'sub-inner'); inner.hidden = true;
+    // A shared link opens it already open (|Q1178 (a)), still with no box focused.
+    if (openNow) { open.remove(); inner.hidden = false; }
     inner.appendChild(el('h2', null, 'Subscribe to updates on this ' + noun));
     inner.appendChild(el('p', 'muted', 'An email each time there\'s news on this ' + noun + '. You don\'t need an MCEW account.'));
     box.appendChild(inner);
@@ -1060,6 +1066,106 @@
     return box;
   }
   // Its updates, newest first. A Caseworker writes one here, with Email the subscribers ticked and how many it reaches.
+  /* ── Share (|Q1178 (a), |Q1179: the QR code in its menu, with Messages, Facebook, email, WhatsApp and the rest) ── */
+  var shareSheet = null, qrLib = null;
+  function openShare(c) {
+    var noun = c.kind === 'Grant' ? 'grant' : 'case', url = c.share;
+    var text = 'Follow the ' + noun + ' "' + c.title + '" on MCEW, Montgomery Civic & Enviro Watch: subscribe for email updates.';
+    if (!shareSheet) {
+      shareSheet = el('div', 'scrim'); shareSheet.id = 'sharesheet';
+      var sh = el('div', 'sheet'), hd = el('div', 'sheet-head');
+      sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-labelledby', 'sh-head');
+      var h = el('h2', null, ''); h.id = 'sh-head'; hd.appendChild(h);
+      var x = el('button', 'x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.title = 'Close';
+      x.addEventListener('click', function () { shareSheet.hidden = true; });
+      hd.appendChild(x); sh.appendChild(hd);
+      sh.appendChild(el('p', 'muted sh-what'));
+      sh.appendChild(el('div', 'sh-body'));
+      shareSheet.appendChild(sh);
+      shareSheet.addEventListener('click', function (e) { if (e.target === shareSheet) shareSheet.hidden = true; });
+      document.body.appendChild(shareSheet);
+    }
+    shareSheet.querySelector('#sh-head').textContent = 'Share this ' + noun;
+    shareSheet.querySelector('.sh-what').textContent = c.title;
+    var body = shareSheet.querySelector('.sh-body');
+    var menu = function () {
+      body.textContent = '';
+      var list = el('div', 'share-opts');
+      list.appendChild(button('Show QR code', 'share-opt', function () { showQr(body, url, c.title, noun, menu); }));
+      var link = function (label, href) {
+        var a = el('a', 'btn share-opt', label); a.href = href;
+        if (/^https?:/.test(href)) { a.target = '_blank'; a.rel = 'noopener'; } else if (preview()) a.target = '_top';
+        list.appendChild(a);
+      };
+      var enc = encodeURIComponent;
+      link('Text message', 'sms:?&body=' + enc(text + ' ' + url));
+      link('Email', 'mailto:?subject=' + enc('Follow the ' + noun + ' "' + c.title + '"') + '&body=' + enc(text + '\n\n' + url));
+      link('Facebook', 'https://www.facebook.com/sharer/sharer.php?u=' + enc(url));
+      link('WhatsApp', 'https://wa.me/?text=' + enc(text + ' ' + url));
+      link('X', 'https://twitter.com/intent/tweet?text=' + enc(text) + '&url=' + enc(url));
+      var copy = button('Copy link', 'share-opt', function () {
+        var done = function () { toast('Link copied.'); };
+        var by = function () { box.hidden = false; box.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Copy the link from the box.', true); } };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, by); else by();
+      });
+      list.appendChild(copy);
+      // The phone's own share menu, for every other app it has (Instagram, Nextdoor…), where the phone offers one.
+      if (navigator.share) list.appendChild(button('Other apps', 'share-opt', function () { navigator.share({ title: c.title, text: text, url: url }).catch(function () {}); }));
+      body.appendChild(list);
+      var box = el('input', 'share-link'); box.readOnly = true; box.value = url; box.hidden = true; box.setAttribute('aria-label', 'The link');
+      body.appendChild(box);
+      body.appendChild(el('p', 'hint', 'The link opens this ' + noun + '\'s page with Subscribe open.'));
+    };
+    menu();
+    shareSheet.hidden = false;
+  }
+  // The QR library: the site's own copy (vendor/), or, in the preview, the copy already in the page.
+  function loadQr() {
+    if (window.qrcode) return Promise.resolve(window.qrcode);
+    if (qrLib) return qrLib;
+    qrLib = new Promise(function (ok, no) {
+      var js = document.createElement('script'); js.src = 'vendor/qrcode-generator-1.4.4/qrcode.js';
+      js.onload = function () { ok(window.qrcode); }; js.onerror = function () { qrLib = null; no(new Error('The QR code didn\'t load. Try again.')); };
+      document.head.appendChild(js);
+    });
+    return qrLib;
+  }
+  // A large code for someone in front of you to scan, with the title under it, to save as a picture for a flyer.
+  function showQr(body, url, title, noun, back) {
+    body.textContent = '';
+    body.appendChild(el('p', 'muted', 'Making the code…'));
+    loadQr().then(function (qrcode) {
+      var q = qrcode(0, 'M'); q.addData(url); q.make();
+      var n = q.getModuleCount(), cell = 8, quiet = 4, side = (n + quiet * 2) * cell, pad = 16, lines = [];
+      var cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+      ctx.font = '600 22px system-ui, sans-serif';
+      String(title).split(/\s+/).forEach(function (w) {
+        var last = lines[lines.length - 1];
+        if (last !== undefined && ctx.measureText(last + ' ' + w).width <= side - pad * 2) lines[lines.length - 1] = last + ' ' + w; else lines.push(w);
+      });
+      lines = lines.slice(0, 3);
+      cv.width = side; cv.height = side + 34 + lines.length * 28 + pad;
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.fillStyle = '#000000';
+      for (var r = 0; r < n; r++) for (var k = 0; k < n; k++) if (q.isDark(r, k)) ctx.fillRect((k + quiet) * cell, (r + quiet) * cell, cell, cell);
+      ctx.textAlign = 'center';
+      ctx.font = '400 18px system-ui, sans-serif'; ctx.fillText('Scan to follow the ' + noun + ' on MCEW', side / 2, side + 8);
+      ctx.font = '600 22px system-ui, sans-serif';
+      lines.forEach(function (l, i) { ctx.fillText(l, side / 2, side + 40 + i * 28); });
+      cv.className = 'qr'; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'QR code for ' + title);
+      body.textContent = '';
+      body.appendChild(cv);
+      body.appendChild(el('p', 'hint', 'Point a phone\'s camera at it: it opens this ' + noun + '\'s page, at Subscribe.'));
+      var row = el('div', 'row');
+      row.appendChild(button('Save picture', 'small primary', function () {
+        var a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = 'MCEW ' + noun + ' QR code.png';
+        document.body.appendChild(a); a.click(); a.remove();
+      }));
+      row.appendChild(button('Back', 'small', back));
+      body.appendChild(row);
+    }, function (err) { body.textContent = ''; body.appendChild(el('p', 'err', err.message)); body.appendChild(button('Back', 'small', back)); });
+  }
+
   // Comments and questions (|M1953, |Q1173 (a)): an agenda item's comments, on the page, under the key cs|K…. Members read and
   // write them (|Q1174 (a), |Q1175 (a)); signed out, how many there are. A link to one (#/c/K…/C…) opens the page at it.
   function talkBox(c, focus) {
@@ -2920,7 +3026,7 @@
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
     var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
     var gd = /^#\/guide\/([^/]+)\/?$/.exec(location.hash), guide = null;
-    var cm = /^#\/c\/(K[0-9a-f]{10})(?:\/(C[A-Za-z0-9]+))?\/?$/.exec(location.hash), sl = /^#\/s\/(confirm|stop)\/([0-9a-f]{32})\/?$/.exec(location.hash);
+    var cm = /^#\/c\/(K[0-9a-f]{10})(?:\/(C[A-Za-z0-9]+|subscribe))?\/?$/.exec(location.hash), sl = /^#\/s\/(confirm|stop)\/([0-9a-f]{32})\/?$/.exec(location.hash);
     if (gd) { try { guide = decodeURIComponent(gd[1]); } catch (e) { guide = null; } }
     if (cm) drawCase(cm[1], cm[2] || '');
     else if (sl) drawSubLink(sl[1], sl[2]);
@@ -2938,8 +3044,14 @@
   if (preview() && google.script.url && google.script.url.getLocation) google.script.url.getLocation(function (loc) {
     var go = String(loc && loc.parameter && loc.parameter.go || '');
     if (/%2F/i.test(go)) { try { go = decodeURIComponent(go); } catch (e) { go = ''; } }   // whether or not it comes still encoded
-    if (/^(c\/K[0-9a-f]{10}(\/C[A-Za-z0-9]+)?|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
+    if (/^(c\/K[0-9a-f]{10}(\/(C[A-Za-z0-9]+|subscribe))?|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
   });
+  // A shared link (|Q1178 (a)): ?follow=K… opens that case's or grant's page with Subscribe open.
+  var follow = /[?&]follow=(K[0-9a-f]{10})(?:&|$)/.exec(location.search);
+  if (follow && !/^#\/./.test(location.hash)) {
+    var to = '#/c/' + follow[1] + '/subscribe';
+    if (history.replaceState) history.replaceState(null, '', location.pathname + to); else location.hash = to;
+  }
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.
   // The real role: an admin's or archivist's page drawn again, unless the meeting's own answer already told it

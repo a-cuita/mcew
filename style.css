@@ -294,6 +294,11 @@ a.btn { text-decoration: none; display: inline-block; }
 
 /* Cases we're following (|S10-P4): their tag, a case's page, Add to a case, and Subscribe. */
 .tag.cs { background: var(--cs-bg); color: var(--cs); }
+/* Share (|Q1178 (a)): its menu, one choice a line, and the QR code */
+.share-opts { display: grid; gap: 8px; margin-top: 10px; }
+.share-opts .btn.share-opt { display: block; width: 100%; text-align: left; text-decoration: none; padding: 10px 14px; }
+.share-link { margin-top: 10px; }
+#sharesheet canvas.qr { display: block; width: min(100%, 320px); height: auto; margin: 10px auto 4px; border: 1px solid var(--line); border-radius: 8px; }
 /* A comment by someone who runs the case or grant (|Q1177 (a)) */
 .runs-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: var(--cs-bg); color: var(--cs); white-space: nowrap; vertical-align: 1px; }
 .cases .mrow, .on-case .mrow { flex: 1; min-width: 0; }

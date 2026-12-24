@@ -353,5 +353,10 @@ const pvc = JSON.parse(g.apiRun(JSON.stringify({ action: 'comment', token: kim, 
 em = mail.slice(m0c);
 check('a comment made in the preview: the email links to the preview, at the comment', pvc.ok && em.length === 1 && em[0].body.includes(PREVIEW + '&go=' + encodeURIComponent('c/' + gr + '/C')), em);
 
+// Share (|Q1178 (a)): the link it hands out opens the page at Subscribe; ?follow= on the site, the preview's own link in the preview.
+check('Share\'s link, on the site: ?follow= and the case\'s id', api('case', { id: k1 }).data.case.share === 'https://example.org/mcew/?follow=' + k1, api('case', { id: k1 }).data.case.share);
+const pvs = JSON.parse(g.apiRun(JSON.stringify({ action: 'case', id: gr }))).data.case.share;
+check('…and in the preview, the preview\'s link, at Subscribe', pvs === PREVIEW + '&go=' + encodeURIComponent('c/' + gr + '/subscribe'), pvs);
+
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;
