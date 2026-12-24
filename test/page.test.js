@@ -161,10 +161,33 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click(it7 + ' .composer .btn.primary');
     await pg.waitForSelector(it7 + ' .comment.reply');
     check('a reply sits under it', /And the dust\./.test(await pg.textContent(it7 + ' .comment.reply')) && (await pg.textContent(it7 + ' .talk')) === '💬 2 comments', null);
+    slow = 800;
     await pg.click(it7 + ' .bar .react >> nth=0');
-    await pg.waitForFunction(s => document.querySelector(s + ' .bar .react').getAttribute('aria-pressed') === 'true', it7);
-    check('👍 on the item: 1, and pressed', (await pg.textContent(it7 + ' .bar .react')) === '👍 1', await pg.textContent(it7 + ' .bar .react'));
-    check('…it\'s in the community Sheet', Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Reactions.data.length === 2, null);
+    const atOnce = await pg.$eval(it7 + ' .bar .react', b => b.textContent + '|' + b.getAttribute('aria-pressed'));
+    const veiled = await pg.evaluate(() => { const v = document.querySelector('.working-veil'); return !!v && !v.hidden; });
+    check('👍 on the item shows at once, pressed and counted, with no dimmed screen while it saves (your C1544 note)', atOnce === '👍 1|true' && !veiled, [atOnce, veiled]);
+    await pg.waitForTimeout(1000); slow = 0;
+    check('👍 on the item: 1, and pressed, once saved', (await pg.textContent(it7 + ' .bar .react')) === '👍 1' &&
+      (await pg.getAttribute(it7 + ' .bar .react', 'aria-pressed')) === 'true', await pg.textContent(it7 + ' .bar .react'));
+    // On a comment: at once too, and what you're typing stays; a save that fails puts it back, with a notice.
+    await pg.fill(it7 + ' .composer textarea', 'A draft.');
+    slow = 800;
+    await pg.click(it7 + ' .comment:not(.reply) .react >> nth=1');
+    const cOnce = await pg.textContent(it7 + ' .comment:not(.reply) .react >> nth=1');
+    await pg.waitForTimeout(1000); slow = 0;
+    check('❤️ on a comment: at once, and still 1 once saved; the draft in the box is kept', cOnce === '❤️ 1' && (await pg.textContent(it7 + ' .comment:not(.reply) .react >> nth=1')) === '❤️ 1' &&
+      (await pg.inputValue(it7 + ' .composer textarea')) === 'A draft.', cOnce);
+    const cdata = Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Comments.data;
+    const gone = cdata.findIndex(r => r[4] === 'And the dust.'), goneRow = cdata.splice(gone, 1)[0];
+    slow = 400;
+    await pg.click(it7 + ' .comment.reply .react >> nth=0');
+    const rOnce = await pg.textContent(it7 + ' .comment.reply .react >> nth=0');
+    await pg.waitForSelector('#toast.show.bad'); slow = 0;
+    check('a reaction that can\'t save (its comment gone) goes back, with the reason', rOnce === '👍 1' && (await pg.textContent(it7 + ' .comment.reply .react >> nth=0')) === '👍' &&
+      /That comment isn't here now\./.test(await pg.textContent('#toast')), [rOnce, await pg.textContent('#toast')]);
+    cdata.splice(gone, 0, goneRow);
+    await pg.fill(it7 + ' .composer textarea', '');
+    check('…they\'re in the community Sheet: the item\'s and the comment\'s', Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets.Reactions.data.length === 3, null);
     check('on a phone, with a thread open, nothing runs off the side', (await overflow(pg)) <= 0, await overflow(pg));
     await shot(pg, '2-meeting');
     await pg.click('.back');

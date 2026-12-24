@@ -1766,7 +1766,7 @@
   function talk(c, key, reactions, count) {
     var bar = el('div', 'bar');
     var reacts = el('div', 'reacts');
-    drawReacts(reacts, reactions, 'i:' + key, function (t) { drawReacts(reacts, t.itemReactions, 'i:' + key, null); });
+    drawReacts(reacts, reactions, 'i:' + key);
     bar.appendChild(reacts);
     var thread = el('div', 'thread');
     var tb = button('💬 ' + (count ? count + ' comment' + (count === 1 ? '' : 's') : 'Comment'), 'small talk', function () {
@@ -2774,20 +2774,42 @@
     }, function (err) { $('rs-err').textContent = err.message; });
   });
 
-  function drawReacts(box, tally, target, after) {
-    box.textContent = '';
-    REACTIONS.forEach(function (r) {
-      var t = tally && tally[r] ? tally[r] : { n: 0, mine: false };
-      var b = button(r + (t.n ? ' ' + t.n : ''), 'small react' + (t.mine ? ' on' : ''), function () {
-        if (!state.me) return openSignIn();
-        act(b, null, function () { return api('react', { target: target, reaction: r }); }).then(function (d) {
-          if (target.indexOf('i:') === 0) drawReacts(box, d.itemReactions, target, after);
-          else if (after) after(d);
-        }, function () {});
+  // A reaction shows at once (your |C1544 note, Dec 23: everywhere): its mark and count change as you tap, with no dimmed
+  // screen, and it saves behind. If a save fails, it goes back as it was, with a notice. Once every tap is saved, the
+  // server's count is what stays.
+  function drawReacts(box, tally, target) {
+    var copy = function (o) { var out = {}; REACTIONS.forEach(function (r) { var t = o && o[r] ? o[r] : { n: 0, mine: false }; out[r] = { n: t.n, mine: !!t.mine }; }); return out; };
+    var saved = copy(tally), shown = copy(tally), pending = 0;
+    var paint = function () {
+      box.textContent = '';
+      REACTIONS.forEach(function (r) {
+        var t = shown[r];
+        var b = button(r + (t.n ? ' ' + t.n : ''), 'small react' + (t.mine ? ' on' : ''), function () {
+          if (!state.me) return openSignIn();
+          t.mine = !t.mine; t.n = Math.max(0, t.n + (t.mine ? 1 : -1)); paint();
+          pending++;
+          api('react', { target: target, reaction: r }).then(function (d) {
+            pending--;
+            var fresh = target.indexOf('i:') === 0 ? d.itemReactions : reactionsOf(d.comments, target.slice(2));
+            if (fresh) saved = copy(fresh);
+            if (!pending) { shown = copy(saved); paint(); }
+          }, function (err) {
+            pending--;
+            if (!pending) { shown = copy(saved); paint(); }
+            toast(err.message || 'That reaction didn\'t save. Try again.', true);
+          });
+        });
+        b.setAttribute('aria-pressed', t.mine ? 'true' : 'false');
+        box.appendChild(b);
       });
-      b.setAttribute('aria-pressed', t.mine ? 'true' : 'false');
-      box.appendChild(b);
-    });
+    };
+    paint();
+  }
+  // A comment's reactions, from a thread the backend sent back: the comment, or a reply under one.
+  function reactionsOf(list, id) {
+    var hit = null;
+    (list || []).forEach(function (c) { if (c.id === id) hit = c.reactions; (c.replies || []).forEach(function (x) { if (x.id === id) hit = x.reactions; }); });
+    return hit;
   }
 
   /* ── An item's comments ── */
@@ -2863,7 +2885,7 @@
     if (c.hidden && !c.text) e.appendChild(el('p', 'muted', 'Hidden by an admin.'));
     else e.appendChild(el('p', 'c-text', c.text));
     var acts = el('div', 'c-acts'), reacts = el('div', 'reacts');
-    drawReacts(reacts, c.reactions, 'c:' + c.id, redraw);
+    drawReacts(reacts, c.reactions, 'c:' + c.id);
     acts.appendChild(reacts);
     if (state.me && !c.hidden) acts.appendChild(button('Reply', 'small link', function () { state.replyTo[key] = { id: c.id, name: c.name }; redraw(d); }));
     if (state.me && !c.mine) {
