@@ -1433,6 +1433,12 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const handed = await pg.evaluate(() => window.__shared);
     check('Other apps, on a phone: the phone\'s own menu gets the link and the words', !!handed && handed.url === SITE + '?follow=' + kid && /^Follow the case "Newtown waste facility"/.test(handed.text), handed);
     await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.addInitScript(() => { navigator.share = () => Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' })); });
+    await pg.goto(SITE + '#/c/' + kid); await pg.reload(); await pg.waitForSelector('.share-btn');
+    await pg.click('.share-btn'); await pg.click('#sharesheet .share-opt >> text=Other apps'); await pg.waitForSelector('#toast.show.bad');
+    check('…and where a frame stops it opening, a notice says so', (await pg.textContent('#toast')) === 'Your phone\'s share menu can\'t open here. Use one of the choices above.', await pg.textContent('#toast'));
+    await ctx.close();
     // The shared link: the page at Subscribe, open, with no box focused.
     ({ pg, ctx, errs } = await open(b, true));
     await pg.goto(SITE + '?follow=' + kid); await pg.waitForSelector('.sub-form');

@@ -1110,7 +1110,11 @@
       });
       list.appendChild(copy);
       // The phone's own share menu, for every other app it has (Instagram, Nextdoor…), where the phone offers one.
-      if (navigator.share) list.appendChild(button('Other apps', 'share-opt', function () { navigator.share({ title: c.title, text: text, url: url }).catch(function () {}); }));
+      // A frame (the preview, inside Google's) can stop it opening: then a notice says so, rather than nothing happening.
+      if (navigator.share) list.appendChild(button('Other apps', 'share-opt', function () {
+        var no = function (e) { if (!e || e.name !== 'AbortError') toast('Your phone\'s share menu can\'t open here. Use one of the choices above.', true); };
+        try { navigator.share({ title: c.title, text: text, url: url }).catch(no); } catch (e) { no(e); }
+      }));
       body.appendChild(list);
       var box = el('input', 'share-link'); box.readOnly = true; box.value = url; box.hidden = true; box.setAttribute('aria-label', 'The link');
       body.appendChild(box);
