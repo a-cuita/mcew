@@ -918,7 +918,7 @@
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   }
   // A case's own page: its few lines, Subscribe, its updates, what's on it; a Caseworker's tools and its subscribers.
-  function drawCase(id) {
+  function drawCase(id, focus) {
     var v = $('view');
     v.textContent = '';
     var back = el('a', 'back', '← The calendar'); back.href = '#/';
@@ -1005,6 +1005,7 @@
         { rootMargin: '-' + document.querySelector('.top').offsetHeight + 'px 0px 0px 0px' }).observe(head.querySelector('h1'));
       if (open) v.appendChild(subscribeBox(c));
       v.appendChild(updatesBox(c, can, open, redraw));
+      v.appendChild(talkBox(c, focus));
       v.appendChild(onCaseBox(c, can, redraw));
       if (can) v.appendChild(subscribersBox(c));
     }, function (err) { liftCase(); failed(head, err); });
@@ -1059,6 +1060,18 @@
     return box;
   }
   // Its updates, newest first. A Caseworker writes one here, with Email the subscribers ticked and how many it reaches.
+  // Comments and questions (|M1953, |Q1173 (a)): an agenda item's comments, on the page, under the key cs|K…. Members read and
+  // write them (|Q1174 (a), |Q1175 (a)); signed out, how many there are. A link to one (#/c/K…/C…) opens the page at it.
+  function talkBox(c, focus) {
+    var box = el('section', 'card case-talk');
+    box.appendChild(el('h2', null, 'Comments and questions'));
+    if (!state.token && c.comments) box.appendChild(el('p', 'muted', c.comments + ' comment' + (c.comments === 1 ? '' : 's') + ' so far.'));
+    var thread = el('div', 'thread');
+    box.appendChild(thread);
+    if (focus) state.focus = focus;
+    loadThread(thread, 'cs|' + c.id, null);
+    return box;
+  }
   function updatesBox(c, can, open, redraw) {
     var box = el('section', 'card updates');
     box.appendChild(el('h2', null, 'Updates'));
@@ -2844,6 +2857,7 @@
     e.id = 'c-' + c.id;
     var h = el('div', 'c-head');
     h.appendChild(el('strong', null, c.name));
+    if (c.runs) h.appendChild(el('span', 'runs-tag', 'Runs this ' + (d.item && d.item.kind === 'Grant' ? 'grant' : 'case')));   // |Q1177 (a)
     h.appendChild(el('span', 'muted', ' · ' + ago(c.at)));
     e.appendChild(h);
     if (c.hidden && !c.text) e.appendChild(el('p', 'muted', 'Hidden by an admin.'));
@@ -2884,9 +2898,9 @@
     var ev = /^#\/e\/(E[A-Za-z0-9]+)(?:\/(C[A-Za-z0-9]+))?/.exec(location.hash);
     var ws = /^#\/watersheds(?:\/(\d{12}))?\/?$/.exec(location.hash);
     var gd = /^#\/guide\/([^/]+)\/?$/.exec(location.hash), guide = null;
-    var cm = /^#\/c\/(K[0-9a-f]{10})\/?$/.exec(location.hash), sl = /^#\/s\/(confirm|stop)\/([0-9a-f]{32})\/?$/.exec(location.hash);
+    var cm = /^#\/c\/(K[0-9a-f]{10})(?:\/(C[A-Za-z0-9]+))?\/?$/.exec(location.hash), sl = /^#\/s\/(confirm|stop)\/([0-9a-f]{32})\/?$/.exec(location.hash);
     if (gd) { try { guide = decodeURIComponent(gd[1]); } catch (e) { guide = null; } }
-    if (cm) drawCase(cm[1]);
+    if (cm) drawCase(cm[1], cm[2] || '');
     else if (sl) drawSubLink(sl[1], sl[2]);
     else if (guide) drawGuide(guide);
     else if (/^#\/agenda\/?$/.test(location.hash)) drawReader();
@@ -2902,7 +2916,7 @@
   if (preview() && google.script.url && google.script.url.getLocation) google.script.url.getLocation(function (loc) {
     var go = String(loc && loc.parameter && loc.parameter.go || '');
     if (/%2F/i.test(go)) { try { go = decodeURIComponent(go); } catch (e) { go = ''; } }   // whether or not it comes still encoded
-    if (/^(c\/K[0-9a-f]{10}|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
+    if (/^(c\/K[0-9a-f]{10}(\/C[A-Za-z0-9]+)?|s\/(confirm|stop)\/[0-9a-f]{32})$/.test(go)) location.hash = '#/' + go;
   });
   drawWho();
   // Once it's known you're an admin, the page is drawn again with an admin's buttons on it.

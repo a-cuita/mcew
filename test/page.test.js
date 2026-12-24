@@ -1330,6 +1330,50 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       cbook.Subscribers.data.find(r => r[2] === 'pat@example.org')[6] === 'Unsubscribed', await pg.textContent('#view'));
     check('signed out, the case: no page errors', errs.length === 0, errs);
     await ctx.close();
+    // Comments and questions on the case's page (|M1953, |Q1173–|Q1177): signed out, Sign in; a member asks; the one running it answers.
+    g.__clock(later += 16 * 6e4);
+    g.__api('askCode', { email: 'lee@example.org' });
+    g.__api('verify', { email: 'lee@example.org', code: g.__mail[g.__mail.length - 1].subject.match(/(\d{6})$/)[1], name: 'Lee M.' });
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.case-talk .wall');
+    check('signed out, a case\'s page: Comments and questions, right below Updates, saying to sign in to read them (|Q1175 (a))', (await pg.textContent('.case-talk h2')) === 'Comments and questions' &&
+      /Sign in to read the comments/.test(await pg.textContent('.case-talk')) && await pg.$eval('.updates', e => e.nextElementSibling.classList.contains('case-talk')), await pg.textContent('.case-talk'));
+    await signIn(pg, 'lee@example.org');
+    await pg.waitForSelector('.case-talk .composer textarea');
+    const talkMail = g.__mail.length;
+    await pg.fill('.case-talk .composer textarea', 'When does the Board of Adjustment hear it next?');
+    slow = 800; await pg.click('.case-talk .composer .btn.primary');
+    await pg.waitForSelector('.working-veil:not([hidden])');
+    const talkVeil = await pg.textContent('.working-veil');
+    await pg.waitForSelector('.working-veil', { state: 'hidden' }); slow = 0;
+    await pg.waitForSelector('.case-talk .comment');
+    check('signed in, a member asks: Post dims the screen with "Posting…", and the question shows with their name, unmarked', talkVeil === 'Posting…' && /Lee M\./.test(await pg.textContent('.case-talk .comment .c-head')) &&
+      /When does the Board of Adjustment hear it next\?/.test(await pg.textContent('.case-talk .comment')) && !(await pg.$('.case-talk .runs-tag')), talkVeil);
+    const tm = g.__mail.slice(talkMail);
+    check('…and Ana, who runs the case, gets an email linking to it (|Q1176 (a))', tm.length === 1 && tm[0].to === 'ana@example.org' && tm[0].body.indexOf(SITE + '#/c/' + kid + '/C') !== -1, tm.map(m => m.to));
+    const qlink = (tm[0].body.match(/#\/c\/K[0-9a-f]{10}\/C[A-Za-z0-9]+/) || [''])[0];
+    check('a question: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'ana@example.org');
+    await pg.goto(SITE + qlink); await pg.waitForSelector('.case-talk .comment.flash');
+    check('the email\'s link opens the case at the question, marked', /When does the Board/.test(await pg.textContent('.case-talk .comment.flash')), null);
+    await pg.click('.case-talk .comment .btn >> text=Reply');
+    await pg.fill('.case-talk .composer textarea', 'January 21. We will post an update before then.');
+    await pg.click('.case-talk .composer .btn.primary');
+    await pg.waitForSelector('.case-talk .comment.reply');
+    check('Ana replies: under the question, "Runs this case" beside the name (|Q1177 (a))', (await pg.textContent('.case-talk .comment.reply .runs-tag')) === 'Runs this case' &&
+      /Ana A\./.test(await pg.textContent('.case-talk .comment.reply .c-head')), await pg.textContent('.case-talk .comment.reply'));
+    await shot(pg, '24b-case-talk');
+    const tagBox = await pg.$eval('.case-talk .comment.reply .c-head', e => [e.scrollWidth, e.clientWidth, e.getBoundingClientRect().height]);
+    check('…the name, the tag and the time on one line at phone width, nothing off the side', tagBox[0] <= tagBox[1] + 1 && tagBox[2] < 30 &&
+      (await pg.evaluate(() => document.documentElement.scrollWidth)) <= 390, tagBox);
+    check('replying: no page errors', errs.length === 0, errs);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.case-talk .wall');
+    check('signed out again: "2 comments so far.", their words kept for members', /2 comments so far\./.test(await pg.textContent('.case-talk')) && !/When does the Board/.test(await pg.textContent('.case-talk')), await pg.textContent('.case-talk'));
+    await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await signIn(pg, 'ana@example.org');
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('#view .btn >> text=Close the case');

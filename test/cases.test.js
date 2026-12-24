@@ -305,5 +305,53 @@ check('Reopen: back on the home page', api('closeCase', { token: sam, id: k1, cl
 check('a change: its title and docket numbers', api('saveCase', { token: sam, id: k1, title: 'Newtown waste facility, 1401 N Decatur', summary: 'x', dockets: 'BD-2026-070' }).ok &&
   caseRow()[2] === 'Newtown waste facility, 1401 N Decatur' && !api('case', { id: k1 }).data.case.dated.some(d => d.item === '4' && d.auto), caseRow());
 
+// Comments and questions on a case's or grant's page (|M1953, |Q1173–|Q1177): an agenda item's comments, under the key cs|K….
+acct('sam@example.org')[3] = 'Caseworker'; acct('kim@example.org')[3] = 'Member'; acct('ana@example.org')[3] = 'Grant curator'; acct('owner@example.org')[3] = 'Admin';
+api('assignCase', { token: A, id: k1, account: acct('sam@example.org')[0] });
+grRow()[12] = acct('ana@example.org')[0];
+const ck = 'cs|' + k1;
+check('signed out: the comments need a sign-in, and the page says how many', api('thread', { item: ck }).code === 'signed-out' && api('case', { id: k1 }).data.case.comments === 0, null);
+check('signed out, no comment; nor on a case that isn\'t there', api('comment', { item: ck, text: 'Hi' }).code === 'signed-out' &&
+  /isn't on MCEW now/.test(api('comment', { token: kim, item: 'cs|K0000000000', text: 'x' }).error), null);
+let m0c = mail.length;
+let th = api('comment', { token: kim, item: ck, text: 'When is the next hearing?' }).data;
+const cm1 = th.comments[0].id;
+check('a member comments: it shows, on the case, not marked as by one who runs it', th.comments.length === 1 && th.comments[0].text === 'When is the next hearing?' && th.comments[0].runs === false &&
+  th.item.id === k1 && th.item.kind === 'Case' && th.item.title === caseRow()[2], th);
+let em = mail.slice(m0c);
+check('Sam, who runs it, gets an email: who wrote, the words, and a link to the comment on the case\'s page (|Q1176 (a))', em.length === 1 && em[0].to === 'sam@example.org' &&
+  em[0].subject === 'MCEW: a comment on the case "' + caseRow()[2] + '"' && /^Kim K\. commented on the case/.test(em[0].body) && em[0].body.includes('"When is the next hearing?"') &&
+  em[0].body.includes('https://example.org/mcew/#/c/' + k1 + '/' + cm1) && /because you run this case/.test(em[0].body), em);
+m0c = mail.length;
+th = api('comment', { token: sam, item: ck, text: 'January 21, at the Board of Adjustment.', parent: cm1 }).data;
+check('Sam replies: under the comment, marked as by one who runs it (|Q1177 (a)); no email to the one who wrote it', th.comments[0].replies.length === 1 &&
+  th.comments[0].replies[0].runs === true && mail.length === m0c, th.comments[0]);
+check('the count on its page, for everyone', api('case', { id: k1 }).data.case.comments === 2, null);
+check('a reaction on a comment', api('react', { token: ana, target: 'c:' + cm1, reaction: '👍' }).data.comments[0].reactions['👍'].n === 1, null);
+m0c = mail.length;
+const rpc = api('report', { token: ana, commentId: cm1, why: 'Off topic' });
+em = mail.slice(m0c);
+check('Report: the admins\' email names the case, and links to the comment on its page', rpc.ok && em.length >= 1 &&
+  em.every(x => x.body.includes('On: the case "' + caseRow()[2] + '"') && x.body.includes('#/c/' + k1 + '/' + cm1)), em);
+check('Hide: an admin hides it, and the count drops', api('hide', { token: A, commentId: cm1 }).data.comments[0].hidden === true && api('case', { id: k1 }).data.case.comments === 1, null);
+api('hide', { token: A, commentId: cm1, hidden: false });
+api('assignCase', { token: A, id: k1, account: acct('sam@example.org')[0], on: false });
+m0c = mail.length;
+api('comment', { token: kim, item: ck, text: 'Thanks.' });
+em = mail.slice(m0c);
+check('nobody runs it: the admins get the email, saying why', em.length === 1 && em[0].to === 'owner@example.org' && /as an admin, since nobody runs this case yet/.test(em[0].body), em);
+check('…and then an admin\'s comment shows as by one who runs it', api('comment', { token: A, item: ck, text: 'Noted.' }).data.comments.slice(-1)[0].runs === true, null);
+m0c = mail.length;
+th = api('comment', { token: kim, item: 'cs|' + gr, text: 'Who can apply?' }).data;
+em = mail.slice(m0c);
+check('on a grant: the Grant curator on it gets "a comment on the grant"', th.item.kind === 'Grant' && em.length === 1 && em[0].to === 'ana@example.org' &&
+  em[0].subject === 'MCEW: a comment on the grant "Section 319 grants"' && /because you run this grant/.test(em[0].body), em);
+th = api('comment', { token: ana, item: 'cs|' + gr, text: 'Nonprofits and local governments.', parent: th.comments[0].id }).data;
+check('…and the curator\'s reply shows as by one who runs it', th.comments[0].replies[0].runs === true, th.comments[0]);
+m0c = mail.length;
+const pvc = JSON.parse(g.apiRun(JSON.stringify({ action: 'comment', token: kim, item: 'cs|' + gr, text: 'From the preview.' })));
+em = mail.slice(m0c);
+check('a comment made in the preview: the email links to the preview, at the comment', pvc.ok && em.length === 1 && em[0].body.includes(PREVIEW + '&go=' + encodeURIComponent('c/' + gr + '/C')), em);
+
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

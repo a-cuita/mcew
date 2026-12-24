@@ -431,6 +431,8 @@ function agendaFromTracker_(req) {
   if (!local_().TRACKER_SHEET_ID) throw new Error('The site isn\'t set to read the tracker.');
   return withLock_(function () { return { added: fromTracker_(a['Account ID']) }; });
 }
+// What a comment is on: an agenda item, an event, or a case's or grant's page, by its key cs|K… (|M1953, |Q1173 (a)).
+function threadOf_(key) { return /^cs\|/.test(key) ? caseThread_(key) : itemByKey_(key); }
 function itemByKey_(key) {
   if (/^ev\|/.test(key)) {
     var e = events_().filter(function (x) { return x.key === key; })[0];
@@ -915,27 +917,29 @@ function tally_(reactions, target, me) {
 function thread_(req) {
   var me = accountOf_(req.token, false);
   if (!me) { var out = new Error('Sign in to read the comments.'); out.code = 'signed-out'; throw out; }
-  var it = itemByKey_(String(req.item || '')), admin = isAdmin_(me);
-  var names = {};
+  var it = threadOf_(String(req.item || '')), admin = isAdmin_(me);
+  var names = {}, runs = it.caseRow ? runners_(it.caseRow).ids : [];
   rows_(TAB.accounts).forEach(function (a) { names[a['Account ID']] = a.Name; });
   var reactions = rows_(TAB.reactions);
   var all = rows_(TAB.comments).filter(function (c) { return c.Item === it.key; }).sort(function (a, b) { return ms_(a.Created) - ms_(b.Created); });
   var view = function (c) {
     var hidden = isHidden_(c);
     return { id: c['Comment ID'], parent: c.Parent || '', name: names[c['Account ID']] || 'Someone', at: ms_(c.Created), mine: !!(me && c['Account ID'] === me['Account ID']),
-      hidden: hidden, text: hidden && !admin ? '' : String(c.Text), reactions: tally_(reactions, 'c:' + c['Comment ID'], me), replies: [] };
+      hidden: hidden, text: hidden && !admin ? '' : String(c.Text), reactions: tally_(reactions, 'c:' + c['Comment ID'], me), replies: [],
+      runs: runs.indexOf(String(c['Account ID'])) !== -1 };   // "Runs this case" beside the name (|Q1177 (a))
   };
   var top = all.filter(function (c) { return !c.Parent; }).map(view), byId = {};
   top.forEach(function (c) { byId[c.id] = c; });
   all.filter(function (c) { return c.Parent; }).forEach(function (c) { if (byId[c.Parent]) byId[c.Parent].replies.push(view(c)); });
-  return { item: /^ev\|/.test(it.key) ? eventOut_(it) : it, me: meOut_(me), comments: top, itemReactions: tally_(reactions, 'i:' + it.key, me) };
+  var item = it.caseRow ? { key: it.key, id: it.id, kind: it.kind, title: it.title } : /^ev\|/.test(it.key) ? eventOut_(it) : it;
+  return { item: item, me: meOut_(me), comments: top, itemReactions: tally_(reactions, 'i:' + it.key, me) };
 }
 function comment_(req) {
-  var a = accountOf_(req.token, true), it = itemByKey_(String(req.item || ''));
-  var text = clean_(req.text, LIMITS.textMax + 1);
+  var a = accountOf_(req.token, true), it = threadOf_(String(req.item || ''));
+  var text = clean_(req.text, LIMITS.textMax + 1), made = null;
   if (text.length < 1) throw new Error('Write something first.');
   if (text.length > LIMITS.textMax) throw new Error('A comment is ' + LIMITS.textMax.toLocaleString() + ' characters at most.');
-  return withLock_(function () {
+  var out = withLock_(function () {
     var all = rows_(TAB.comments);
     var parent = String(req.parent || '');
     if (parent) {
@@ -945,16 +949,20 @@ function comment_(req) {
     }
     if (!recorder_(a) && all.filter(function (c) { return c['Account ID'] === a['Account ID'] && Date.now() - ms_(c.Created) < 36e5; }).length >= LIMITS.commentsAnHour)
       throw new Error('That\'s ' + LIMITS.commentsAnHour + ' comments this hour. Try again a little later.');
-    append_(TAB.comments, { 'Comment ID': 'C' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Item: it.key, Parent: parent, 'Account ID': a['Account ID'], Text: text, Created: new Date(), Hidden: false });
+    made = { id: 'C' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), parent: parent };
+    append_(TAB.comments, { 'Comment ID': made.id, Item: it.key, Parent: parent, 'Account ID': a['Account ID'], Text: text, Created: new Date(), Hidden: false });
     return thread_({ item: it.key, token: req.token });
   });
+  // On a case or a grant, those who run it hear of it by email (|Q1176 (a)); a failed email never loses the comment.
+  if (it.caseRow) { try { tellRunners_(it.caseRow, made, a, text); } catch (err) { console.log('comment email: ' + err); } }
+  return out;
 }
 // A reaction on an item (i:key) or a comment (c:id); pressing it again takes it back.
 function react_(req) {
   var a = accountOf_(req.token, true), target = String(req.target || ''), r = String(req.reaction || '');
   if (REACTIONS.indexOf(r) === -1) throw new Error('React with one of ' + REACTIONS.join(' ') + '.');
   var item;
-  if (/^i:/.test(target)) item = itemByKey_(target.slice(2)).key;
+  if (/^i:/.test(target)) item = threadOf_(target.slice(2)).key;
   else if (/^c:/.test(target)) {
     var c = rows_(TAB.comments).filter(function (x) { return x['Comment ID'] === target.slice(2); })[0];
     if (!c) throw new Error('That comment isn\'t here now.');
@@ -997,6 +1005,7 @@ function adminEmails_() {
 }
 // Where a comment is on the page: its meeting, its item opened, and the comment shown.
 function commentLink_(c) {
+  if (/^cs\|/.test(String(c.Item))) return caseLink_(via_, 'c/' + String(c.Item).slice(3) + '/' + c['Comment ID']);
   if (/^ev\|/.test(String(c.Item))) return (local_().SITE_URL || '') + '#/e/' + String(c.Item).slice(3) + '/' + c['Comment ID'];
   var p = String(c.Item).split('|'), slug = SLUGS[p[1]] || '';
   return (local_().SITE_URL || '') + '#/m/' + p[0] + '/' + slug + '/' + encodeURIComponent(p.slice(2).join('|')) + '/' + c['Comment ID'];
@@ -1007,7 +1016,10 @@ function tellAdmins_(by, c, why, count) {
   var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var when = function (d) { return months[Number(d.slice(5, 7)) - 1] + ' ' + Number(d.slice(8, 10)); };
   var on;
-  if (/^ev\|/.test(String(c.Item))) {
+  if (/^cs\|/.test(String(c.Item))) {
+    var k = rows_(TAB.cases).filter(function (x) { return 'cs|' + x['Case ID'] === String(c.Item); })[0];
+    on = k ? 'the ' + nounOf_(kindOf_(k)) + ' "' + k.Title + '"' : 'a case';
+  } else if (/^ev\|/.test(String(c.Item))) {
     var ev = events_().filter(function (x) { return x.key === c.Item; })[0] || { title: 'an event', date: '' };
     on = 'the event "' + ev.title + '"' + (ev.date ? ', ' + when(ev.date) : '');
   } else {

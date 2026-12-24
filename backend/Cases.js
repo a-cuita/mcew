@@ -211,6 +211,8 @@ function case_(req) {
     updates: ups, dated: dated, docs: files, docsHidden: hidden };
   if (kind === GRANT_KIND) { out.deadline = deadlineOf_(c.Deadline); out.amount = String(c.Amount || ''); out.dates = datesOf_(c.Dates); }
   if (can) out.subscribers = subscribersOf_(id);
+  // How many comments it has (|Q1175 (a)): shown to everyone; their words need a sign-in.
+  out.comments = rows_(TAB.comments).filter(function (x) { return x.Item === 'cs|' + id && !isHidden_(x); }).length;
   // Who runs it (|Q1166 (a)): for those who run it; an admin also gets who may be put on it, with Add someone.
   if (can) {
     var accts = rows_(TAB.accounts), on = peopleOf_(c);
@@ -588,3 +590,30 @@ function casesForItems_() {
 // A follow-up's email names the update it follows by its first words.
 function parentText_(id) { var p = rows_(TAB.caseUpdates).filter(function (x) { return String(x['Update ID']) === String(id); })[0]; return p ? String(p.Text) : ''; }
 function firstWords_(t) { var s = plainOf_(String(t)).replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57).replace(/\s+\S*$/, '') + '…' : s; }
+
+/* ── Comments and questions on its page (|M1953, |Q1173–|Q1177) ── */
+
+// Kept with the agenda items' comments, in the Comments tab, under the key cs|K…: replies, reactions, Report and Hide work as there.
+function caseThread_(key) {
+  var c = caseRow_(String(key).slice(3));
+  return { key: 'cs|' + String(c['Case ID']), id: String(c['Case ID']), kind: kindOf_(c), title: String(c.Title), caseRow: c };
+}
+// Who runs it, for "Runs this case" beside a name (|Q1177 (a)) and for a comment's email (|Q1176 (a)): those on it who hold
+// the role; if nobody, the admins.
+function runners_(c) {
+  var kind = kindOf_(c), on = peopleOf_(c), accts = rows_(TAB.accounts).filter(function (a) { return a.State !== 'Blocked'; });
+  var id = function (a) { return String(a['Account ID']); };
+  var people = accts.filter(function (a) { return on.indexOf(id(a)) !== -1 && canManage_(a, kind); });
+  if (people.length) return { ids: people.map(id), emails: people.map(function (a) { return String(a.Email).toLowerCase(); }), admins: false };
+  return { ids: accts.filter(isAdmin_).map(id), emails: adminEmails_(), admins: true };
+}
+// The email to those who run it: who wrote, the words, and a link to the comment on the page. Not to the one who wrote it.
+function tellRunners_(c, made, by, text) {
+  var noun = nounOf_(kindOf_(c)), r = runners_(c), me = String(by.Email).toLowerCase(), title = String(c.Title);
+  var to = r.emails.filter(function (e) { return e && e !== me; });
+  var body = (by.Name || 'Someone') + (made.parent ? ' replied' : ' commented') + ' on the ' + noun + ' "' + title + '" on MCEW:\n\n"' +
+    String(text).slice(0, 1000) + '"\n\nOpen it to answer: ' + caseLink_(via_, 'c/' + c['Case ID'] + '/' + made.id) + '\n\n' +
+    (r.admins ? 'You get this as an admin, since nobody runs this ' + noun + ' yet.' : 'You get this because you run this ' + noun + ' on MCEW.') + '\n';
+  to.forEach(function (e) { mail_(e, 'MCEW: ' + (made.parent ? 'a reply' : 'a comment') + ' on the ' + noun + ' "' + title + '"', body); });
+  return to.length;
+}
