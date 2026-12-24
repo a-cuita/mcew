@@ -1397,7 +1397,22 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.case-talk .wall');
     check('signed out again: "2 comments so far.", their words kept for members', /2 comments so far\./.test(await pg.textContent('.case-talk')) && !/When does the Board/.test(await pg.textContent('.case-talk')), await pg.textContent('.case-talk'));
     await ctx.close();
-    // Share (|Q1178–|Q1180): for everyone; its menu, the QR code in it (|Q1179), and its link opening the page at Subscribe.
+    // Share (|Q1178–|Q1186): at first for admins only, until an admin shows it to everyone; its menu, the QR code in it (|Q1179),
+    // the flyer (look B), and its link: the case's share page (f/K…/), which opens the page at Subscribe.
+    ({ pg, ctx, errs } = await open(b, true));
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.subscribe');
+    check('signed out, at first: no Share (admins only, |Q1186 (a))', !(await pg.$('.share-btn')), null);
+    await ctx.close();
+    ({ pg, ctx, errs } = await open(b, true));
+    await signIn(pg, 'owner@example.org');
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.share-btn');
+    check('an admin sees Share, "Only admins see Share for now.", and Show Share to everyone', /Only admins see Share for now\./.test(await pg.textContent('#view > .card')) &&
+      (await pg.textContent('.share-all')) === 'Show Share to everyone', await pg.textContent('#view > .card'));
+    pg.once('dialog', dl => dl.accept());
+    await pg.click('.share-all'); await pg.waitForSelector('.share-all >> text=Hide Share from everyone');
+    check('…which, after OK, shows it to everyone: "Everyone sees Share now."', /Everyone sees Share now\./.test(await pg.textContent('#toast')) && !/Only admins see Share/.test(await pg.textContent('#view > .card')), await pg.textContent('#toast'));
+    check('the admin\'s switch: no page errors', errs.length === 0, errs);
+    await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: SITE.replace(/\/$/, '') });
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.share-btn');
@@ -1405,9 +1420,9 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     const opts = await pg.$$eval('#sharesheet .share-opt', a => a.map(x => x.textContent));
     check('signed out, Share on a case\'s page: "Share this case", its name, and the choices, the QR code first', (await pg.textContent('#sh-head')) === 'Share this case' &&
       (await pg.textContent('#sharesheet .sh-what')) === 'Newtown waste facility' && opts.join('|') === 'Show QR code|Text message|Email|Facebook|WhatsApp|X|Copy link', opts);
-    const hrefs = await pg.$$eval('#sharesheet a.share-opt', a => a.map(x => x.getAttribute('href'))), shareUrl = SITE + '?follow=' + kid;
+    const hrefs = await pg.$$eval('#sharesheet a.share-opt', a => a.map(x => x.getAttribute('href'))), shareUrl = SITE + 'f/' + kid + '/';
     const dec = hrefs.map(h => decodeURIComponent(h));
-    check('…each carries the link (?follow=) and says what it is', hrefs[0].startsWith('sms:?&body=') && dec[0].includes('Follow the case "Newtown waste facility" on MCEW') && dec[0].endsWith(shareUrl) &&
+    check('…each carries the link (the case\'s share page) and says what it is', hrefs[0].startsWith('sms:?&body=') && dec[0].includes('Follow the case "Newtown waste facility" on MCEW') && dec[0].endsWith(shareUrl) &&
       hrefs[1].startsWith('mailto:?subject=') && dec[1].includes('subject=Follow the case "Newtown waste facility"') && dec[1].endsWith(shareUrl) &&
       hrefs[2] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(shareUrl) && hrefs[3].startsWith('https://wa.me/?text=') && dec[3].endsWith(shareUrl) &&
       hrefs[4].startsWith('https://twitter.com/intent/tweet?text=') && dec[4].endsWith('&url=' + shareUrl), dec);
@@ -1421,6 +1436,11 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
       qr.shown <= 320 && /Point a phone's camera at it/.test(await pg.textContent('#sharesheet')) && !!(await pg.$('#sharesheet .btn >> text=Save picture')), [qr.w, qr.h, qr.shown, qr.corner, qr.finder]);
     if (process.env.QR_OUT) fs.writeFileSync(process.env.QR_OUT, Buffer.from(qr.data.split(',')[1], 'base64'));
     await shot(pg, '24c-share-qr');
+    const [fl] = await Promise.all([pg.waitForEvent('download'), pg.click('#sharesheet .btn >> text=Save picture')]);
+    const flBytes = fs.readFileSync(await fl.path());
+    check('Save picture: the flyer (look B, |Q1184 (a)), 1200 by 630, "MCEW case flyer.png"', fl.suggestedFilename() === 'MCEW case flyer.png' &&
+      flBytes.readUInt32BE(16) === 1200 && flBytes.readUInt32BE(20) === 630, [fl.suggestedFilename(), flBytes.readUInt32BE(16), flBytes.readUInt32BE(20)]);
+    if (process.env.FLYER_OUT) fs.writeFileSync(process.env.FLYER_OUT, flBytes);
     await pg.click('#sharesheet .btn >> text=Back'); await pg.waitForSelector('#sharesheet .share-opts');
     check('…Back: the menu again', (await pg.$$('#sharesheet .share-opt')).length === 7, null);
     await pg.click('#sharesheet .x');
@@ -1431,7 +1451,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.goto(SITE + '#/c/' + kid); await pg.reload(); await pg.waitForSelector('.share-btn');
     await pg.click('.share-btn'); await pg.click('#sharesheet .share-opt >> text=Other apps');
     const handed = await pg.evaluate(() => window.__shared);
-    check('Other apps, on a phone: the phone\'s own menu gets the link and the words', !!handed && handed.url === SITE + '?follow=' + kid && /^Follow the case "Newtown waste facility"/.test(handed.text), handed);
+    check('Other apps, on a phone: the phone\'s own menu gets the link and the words', !!handed && handed.url === SITE + 'f/' + kid + '/' && /^Follow the case "Newtown waste facility"/.test(handed.text), handed);
     await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await pg.addInitScript(() => { navigator.share = () => Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' })); });
@@ -1584,7 +1604,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('the preview at ?go=c/…/subscribe: Subscribe open', !(await pg.$('.sub-open')) && await pg.isVisible('.sub-form'), null);
     await pg.click('.share-btn'); await pg.waitForSelector('#sharesheet:not([hidden]) .share-opt');
     const pvh = decodeURIComponent(await pg.getAttribute('#sharesheet a.share-opt >> nth=0', 'href'));
-    check('…its Share hands out the preview\'s link', pvh.endsWith(PV + '&go=' + encodeURIComponent('c/' + kid + '/subscribe')) || pvh.endsWith(PV + '&go=c/' + kid + '/subscribe'), pvh);
+    check('…its Share hands out the live site\'s link, the one that works for anyone (|Q1186 (a))', pvh.endsWith(SITE + 'f/' + kid + '/'), pvh);
     await pg.click('#sharesheet .share-opt >> text=Show QR code'); await pg.waitForSelector('#sharesheet canvas.qr');
     check('…and the QR code shows, from the copy inside the page', !!(await pg.$('#sharesheet canvas.qr')), null);
     check('sharing in the preview: no page errors', errs.length === 0, errs);

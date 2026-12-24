@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCEW · Montgomery Civic &amp; Enviro Watch</title>
+<script>
+// A shared link to a case or grant whose share page isn't up yet (the job puts one up within about 30 minutes, |Q1183 (a)):
+// on to its page at Subscribe all the same.
+(function () {
+  var m = /^(.*\/)f\/(K[0-9a-f]{10})\/?$/.exec(location.pathname);
+  if (m) location.replace(m[1] + '?follow=' + m[2]);
+})();
+</script>
+<style>body { font-family: system-ui, sans-serif; margin: 40px 16px; color: #1f2933; } a { color: #1d4ed8; }</style>
+</head>
+<body>
+<p>That page isn't on MCEW.</p>
+<p><a href="/mcew/">Open MCEW</a></p>
+</body>
+</html>

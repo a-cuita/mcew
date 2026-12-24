@@ -990,9 +990,19 @@
         });
         tools.appendChild(cl);
       }
-      // Share, for everyone (|Q1178 (a), |Q1180 (a)), while it can be subscribed to.
-      if (open && c.share) tools.appendChild(button('Share', 'small share-btn', function () { openShare(c); }));
+      // Share, while it can be subscribed to (|Q1178 (a), |Q1180 (a)). Only admins see it until an admin shows it to everyone,
+      // once its checks on the live site have passed (|Q1186 (a)).
+      if (open && c.share && (c.shareAll || isAdmin())) tools.appendChild(button('Share', 'small share-btn', function () { openShare(c); }));
+      if (open && c.share && isAdmin()) {
+        var sw = button(c.shareAll ? 'Hide Share from everyone' : 'Show Share to everyone', 'small link share-all', function () {
+          if (!c.shareAll && !confirm('Show Share to everyone, on every case and grant?')) return;
+          act(sw, c.shareAll ? 'Hiding…' : 'Showing…', function () { return api('shareForAll', { on: !c.shareAll }); },
+            c.shareAll ? 'Only admins see Share again.' : 'Everyone sees Share now.').then(redraw, function () {});
+        });
+        tools.appendChild(sw);
+      }
       if (tools.firstChild) head.appendChild(tools);
+      if (open && c.share && isAdmin() && !c.shareAll) head.appendChild(el('p', 'hint share-note', 'Only admins see Share for now.'));
       // As the title card scrolls away, a bar with the case's name stays at the top; a tap on it goes back up (|C1501).
       var bar = el('button', 'casebar'); bar.type = 'button'; bar.id = 'casebar'; bar.hidden = true;
       bar.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
@@ -1159,15 +1169,55 @@
       cv.className = 'qr'; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'QR code for ' + title);
       body.textContent = '';
       body.appendChild(cv);
-      body.appendChild(el('p', 'hint', 'Point a phone\'s camera at it: it opens this ' + noun + '\'s page, at Subscribe.'));
+      body.appendChild(el('p', 'hint', 'Point a phone\'s camera at it: it opens this ' + noun + '\'s page, at Subscribe. Save picture saves it with the ' + noun + '\'s name, for a flyer.'));
       var row = el('div', 'row');
       row.appendChild(button('Save picture', 'small primary', function () {
-        var a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = 'MCEW ' + noun + ' QR code.png';
+        var a = document.createElement('a'); a.href = flyer(q, title, noun, url).toDataURL('image/png'); a.download = 'MCEW ' + noun + ' flyer.png';
         document.body.appendChild(a); a.click(); a.remove();
       }));
       row.appendChild(button('Back', 'small', back));
       body.appendChild(row);
     }, function (err) { body.textContent = ''; body.appendChild(el('p', 'err', err.message)); body.appendChild(button('Back', 'small', back)); });
+  }
+
+  // The flyer Save picture makes (look B, |Q1184 (a)): MCEW's name, "FOLLOW THIS CASE", the case's name, what subscribing
+  // gives you, the site, and the QR code with "Scan to subscribe"; 1200 by 630, the same look as a shared link's picture.
+  function flyer(q, title, noun, url) {
+    var cv = document.createElement('canvas'), x = cv.getContext('2d'), W = 1200, H = 630, L = 92, TW = 640;
+    cv.width = W; cv.height = H;
+    var ink = noun === 'grant' ? '#be185d' : '#0f766e', tint = noun === 'grant' ? '#fce7f3' : '#ccfbf1';
+    var font = function (w, px) { x.font = w + ' ' + px + 'px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'; };
+    var wrap = function (text, width, most) {
+      var lines = [];
+      String(text).split(/\s+/).forEach(function (w) {
+        var last = lines[lines.length - 1];
+        if (last !== undefined && x.measureText(last + ' ' + w).width <= width) lines[lines.length - 1] = last + ' ' + w; else lines.push(w);
+      });
+      if (lines.length > most) { lines = lines.slice(0, most); var t = lines[most - 1]; while (t && x.measureText(t + '…').width > width) t = t.replace(/\s*\S+$/, ''); lines[most - 1] = t + '…'; }
+      return lines;
+    };
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
+    x.fillStyle = ink; x.fillRect(0, 0, 28, H);
+    font('800', 30); x.fillStyle = '#1f2933'; x.fillText('MCEW', L, 86);
+    var bw = x.measureText('MCEW').width;
+    font('400', 26); x.fillStyle = '#5f6b7a'; x.fillText('Montgomery Civic & Enviro Watch', L + bw + 12, 86);
+    font('800', 26);
+    var label = 'FOLLOW THIS ' + noun.toUpperCase(), pw = x.measureText(label).width + 44;
+    x.fillStyle = tint; x.beginPath();
+    if (x.roundRect) x.roundRect(L, 136, pw, 46, 23); else x.rect(L, 136, pw, 46);
+    x.fill(); x.fillStyle = ink; x.fillText(label, L + 22, 169);
+    font('800', 60); x.fillStyle = '#1f2933';
+    var tl = wrap(title, TW, 3), y = 262;
+    tl.forEach(function (l) { x.fillText(l, L, y); y += 67; });
+    font('400', 30); x.fillStyle = '#5f6b7a';
+    wrap('Get an email each time there\'s news. No account needed.', TW, 2).forEach(function (l) { x.fillText(l, L, y + 6); y += 36; });
+    font('400', 26); x.fillText(String(url).replace(/^https?:\/\//, '').replace(/\/f\/.*$/, ''), L, 578);
+    var n = q.getModuleCount(), cell = Math.floor(276 / (n + 8)), side = (n + 8) * cell, qx = 822 + Math.floor((300 - side) / 2), qy = 146 + Math.floor((300 - side) / 2);
+    x.strokeStyle = '#d9dee5'; x.lineWidth = 2; x.strokeRect(822, 146, 300, 300);
+    x.fillStyle = '#000000';
+    for (var r = 0; r < n; r++) for (var k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(qx + (k + 4) * cell, qy + (r + 4) * cell, cell, cell);
+    font('700', 26); x.fillStyle = ink; x.textAlign = 'center'; x.fillText('Scan to subscribe', 972, 486); x.textAlign = 'left';
+    return cv;
   }
 
   // Comments and questions (|M1953, |Q1173 (a)): an agenda item's comments, on the page, under the key cs|K…. Members read and

@@ -28,7 +28,8 @@ var CASE_ACTIONS = {
   sendRest: sendRest_,
   assignCase: assignCase_,
   editUpdate: editUpdate_,
-  removeUpdate: removeUpdate_
+  removeUpdate: removeUpdate_,
+  shareForAll: shareForAll_
 };
 var CASE_KIND = 'Case', GRANT_KIND = 'Grant';
 var CASE_LIMITS = { titleMax: 120, summaryMax: 1500, updateMax: 3000, dockets: 20, docketMax: 40, nameMax: 40, asksAnHour: 3, saveEvery: 25,
@@ -211,7 +212,7 @@ function case_(req) {
     updates: ups, dated: dated, docs: files, docsHidden: hidden };
   if (kind === GRANT_KIND) { out.deadline = deadlineOf_(c.Deadline); out.amount = String(c.Amount || ''); out.dates = datesOf_(c.Dates); }
   if (can) out.subscribers = subscribersOf_(id);
-  out.share = shareLink_(id);
+  out.share = shareLink_(id); out.shareAll = shareAll_();
   // How many comments it has (|Q1175 (a)): shown to everyone; their words need a sign-in.
   out.comments = rows_(TAB.comments).filter(function (x) { return x.Item === 'cs|' + id && !isHidden_(x); }).length;
   // Who runs it (|Q1166 (a)): for those who run it; an admin also gets who may be put on it, with Add someone.
@@ -360,12 +361,17 @@ function caseLink_(via, path) {
   if (via === 'Preview' && pv) return pv + (pv.indexOf('?') === -1 ? '?' : '&') + 'go=' + encodeURIComponent(path);
   return (local_().SITE_URL || '') + '#/' + path;
 }
-// The link Share hands out (|Q1178 (a)): the page, with Subscribe open. On the site it's ?follow=K…, which comes through
-// where a # might not (an app can drop what follows one); in the preview, the preview's own link (?go=).
-function shareLink_(id) {
-  if (via_ === 'Preview' && String(local_().PREVIEW_URL || '')) return caseLink_(via_, 'c/' + id + '/subscribe');
-  var site = String(local_().SITE_URL || '').replace(/#.*$/, '');
-  return site + (site.indexOf('?') === -1 ? '?' : '&') + 'follow=' + id;
+// The link Share hands out (|Q1178 (a), |Q1183 (a)): the case's share page on the site, f/K…/, which carries the picture and
+// the words Facebook, Messages, WhatsApp and X show (made by tools/share-cards.js), and sends a person on to the page at
+// Subscribe. The live site's link, in the preview too (|Q1186 (a)): it's the link that has to work for anyone.
+function shareLink_(id) { return String(local_().SITE_URL || '').replace(/[?#].*$/, '').replace(/\/?$/, '/') + 'f/' + id + '/'; }
+// Who sees Share (|Q1186 (a)): only admins, until an admin shows it to everyone, once its checks on the live site have passed.
+function shareAll_() { return PropertiesService.getScriptProperties().getProperty('SHARE_FOR_ALL') === 'yes'; }
+function shareForAll_(req) {
+  var a = accountOf_(req.token, true);
+  if (!isAdmin_(a)) throw new Error('Only an admin can do that.');
+  PropertiesService.getScriptProperties().setProperty('SHARE_FOR_ALL', req.on === false ? 'no' : 'yes');
+  return { shareAll: shareAll_() };
 }
 // What we do with what a subscriber gives us (|Q1161, your words): said under each box on the page, and here in every email.
 function keptFor_(noun) {

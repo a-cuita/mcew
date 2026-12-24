@@ -353,10 +353,15 @@ const pvc = JSON.parse(g.apiRun(JSON.stringify({ action: 'comment', token: kim, 
 em = mail.slice(m0c);
 check('a comment made in the preview: the email links to the preview, at the comment', pvc.ok && em.length === 1 && em[0].body.includes(PREVIEW + '&go=' + encodeURIComponent('c/' + gr + '/C')), em);
 
-// Share (|Q1178 (a)): the link it hands out opens the page at Subscribe; ?follow= on the site, the preview's own link in the preview.
-check('Share\'s link, on the site: ?follow= and the case\'s id', api('case', { id: k1 }).data.case.share === 'https://example.org/mcew/?follow=' + k1, api('case', { id: k1 }).data.case.share);
+// Share (|Q1178 (a), |Q1183 (a)): the link it hands out is the case's share page on the site, f/K…/, in the preview too (|Q1186 (a));
+// and only admins see Share until an admin shows it to everyone.
+check('Share\'s link: the case\'s share page on the site', api('case', { id: k1 }).data.case.share === 'https://example.org/mcew/f/' + k1 + '/', api('case', { id: k1 }).data.case.share);
 const pvs = JSON.parse(g.apiRun(JSON.stringify({ action: 'case', id: gr }))).data.case.share;
-check('…and in the preview, the preview\'s link, at Subscribe', pvs === PREVIEW + '&go=' + encodeURIComponent('c/' + gr + '/subscribe'), pvs);
+check('…the same in the preview: the link that has to work for anyone', pvs === 'https://example.org/mcew/f/' + gr + '/', pvs);
+check('at first, only admins see Share', api('case', { id: k1 }).data.case.shareAll === false, null);
+check('only an admin can show it to everyone; then everyone does', /Only an admin/.test(api('shareForAll', { token: sam, on: true }).error) &&
+  api('shareForAll', { token: A, on: true }).data.shareAll === true && api('case', { id: k1 }).data.case.shareAll === true, null);
+check('…and an admin can hide it again', api('shareForAll', { token: A, on: false }).data.shareAll === false && api('case', { id: gr }).data.case.shareAll === false, null);
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

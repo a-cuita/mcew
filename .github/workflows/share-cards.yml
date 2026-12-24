@@ -1,0 +1,52 @@
+# Share pages (|S10-P4, |Q1183 (a), |Q1185 (a)): every 30 minutes, a share page and picture for each case and grant MCEW follows,
+# under f/, put up by this job on its own, and nothing else: never the app's code. See tools/share-cards.js.
+# On any branch but main it only tries itself on test data (test/share-data.json), and puts nothing up.
+name: Share pages
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  push:
+    paths: ['tools/share-cards.js', '.github/workflows/share-cards.yml', 'test/share-data.json']
+permissions:
+  contents: write
+concurrency:
+  group: share-pages-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Tools for the pictures (Chrome is on the runner already)
+        run: npm install --no-save --no-package-lock --prefix .tools playwright-core@1.63.0 @fontsource/inter@5.2.8
+      - name: Try it on test data (not main)
+        if: github.ref != 'refs/heads/main'
+        env:
+          NODE_PATH: .tools/node_modules
+          SHARE_CHROME: chrome
+          FONT_DIR: .tools/node_modules/@fontsource/inter/files
+        run: |
+          node tools/share-cards.js --data test/share-data.json --out "$RUNNER_TEMP/share"
+          ls -la "$RUNNER_TEMP/share/f"/*
+      - name: Make the share pages
+        if: github.ref == 'refs/heads/main'
+        env:
+          NODE_PATH: .tools/node_modules
+          SHARE_CHROME: chrome
+          FONT_DIR: .tools/node_modules/@fontsource/inter/files
+        run: node tools/share-cards.js
+      - name: Put up what changed
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git add f
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git config user.name "MCEW share pages"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Share pages: $(git diff --cached --name-only | grep -c 'index.html$') page(s) changed"
+          git pull --rebase origin main
+          git push origin HEAD:main
