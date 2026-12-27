@@ -918,8 +918,11 @@
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   }
   // A case's own page: its few lines, Subscribe, its updates, what's on it; a Caseworker's tools and its subscribers.
+  // Only the newest draw of a case's page fills it (Dec 27, 2026, your words: "two duplicate versions of the page"): on a fresh load
+  // the page is drawn, then drawn again once who you are comes back, and the first answer could land after the second draw began.
+  var caseDraws = 0;
   function drawCase(id, focus) {
-    var v = $('view');
+    var v = $('view'), mine = ++caseDraws;
     v.textContent = '';
     var back = el('a', 'back', '← The calendar'); back.href = '#/';
     v.appendChild(back);
@@ -929,6 +932,7 @@
     var liftCase = cover('Loading the case…');
     api('case', { id: id }).then(function (d) {
       liftCase();
+      if (mine !== caseDraws || !head.isConnected) return;   // a newer draw has the page now
       if (d.me) { state.me = d.me; drawWho(); }
       // Whether this person runs this one (|C1527): the backend says, by who's on it, not by role alone.
       var c = d.case, grant = c.kind === 'Grant', noun = grant ? 'grant' : 'case', can = !!d.can && !asMember, open = c.state !== 'Closed', redraw = function () { drawCase(id); };
@@ -1036,7 +1040,7 @@
       if (docsCard) v.appendChild(docsCard);
       if (can) v.appendChild(subscribersBox(c));
       if (shared && sub) setTimeout(function () { sub.scrollIntoView({ block: 'start' }); window.scrollBy(0, -(document.querySelector('.top').offsetHeight + 60)); }, 0);
-    }, function (err) { liftCase(); failed(head, err); });
+    }, function (err) { liftCase(); if (mine === caseDraws) failed(head, err); });
   }
   // Subscribe to updates on this case (|Q1148): no account needed. Each box says why we ask (|Q1161, your words).
   function subscribeBox(c, openNow) {

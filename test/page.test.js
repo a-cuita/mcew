@@ -1354,6 +1354,13 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     // Dec 27, 2026: Add a document right on the case's page, in the Library's own sheet; it goes on this case too.
     await pg.waitForTimeout(2500);   // the last notice gone
     if (process.env.SHOT) { const dc = await pg.$('.case-docs'); await dc.scrollIntoViewIfNeeded(); await pg.screenshot({ path: path.join(__dirname, 'shots', '24b-case-documents.png') }); }
+    // A fresh load draws the page, then again once who you are comes back; the first answer can land after the second draw began.
+    slow = 500;
+    await pg.evaluate(() => { window.dispatchEvent(new Event('hashchange')); setTimeout(() => window.dispatchEvent(new Event('hashchange')), 100); });
+    await pg.waitForTimeout(1600); slow = 0;
+    await pg.waitForSelector('.case-docs');
+    const copies = (await pg.$$eval('#view section.card.on-case', s => s.length)) + '|' + (await pg.$$eval('#view section.card.case-docs', s => s.length));
+    check('a case\'s page drawn twice at once, as a fresh load does, shows once, not twice (your words, Dec 27: "two duplicate versions of the page")', copies === '1|1', copies);
     await pg.click('.case-docs .btn >> text=Add a document');
     await pg.waitForSelector('#docsheet:not([hidden])');
     const cardsOrder = await pg.$$eval('#view section.card', cs => cs.map(x => x.className));
