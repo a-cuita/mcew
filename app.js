@@ -1032,6 +1032,8 @@
       v.appendChild(updatesBox(c, can, open, redraw));
       v.appendChild(talkBox(c, shared ? '' : focus));
       v.appendChild(onCaseBox(c, can, redraw));
+      var docsCard = caseDocsBox(c, can, redraw);
+      if (docsCard) v.appendChild(docsCard);
       if (can) v.appendChild(subscribersBox(c));
       if (shared && sub) setTimeout(function () { sub.scrollIntoView({ block: 'start' }); window.scrollBy(0, -(document.querySelector('.top').offsetHeight + 60)); }, 0);
     }, function (err) { liftCase(); failed(head, err); });
@@ -1324,43 +1326,18 @@
     });
     return box;
   }
-  // What's on the case, by date: agenda items (with their meetings and results) and events; then its documents.
-  function onCaseBox(c, can, redraw) {
-    var noun = c.kind === 'Grant' ? 'grant' : 'case', box = spotted(el('section', 'card on-case'), 'case-on');
-    box.appendChild(el('h2', null, 'On this ' + noun));
-    if (!c.dated.length && !c.docs.length && !c.docsHidden) box.appendChild(el('p', 'muted', can ? 'Nothing yet. Use ' + addLabel() + ' in an agenda item\'s ⋯, on an event\'s page, or on a document.' : 'Nothing yet.'));
+  // Its documents, in a card of their own (Dec 27, 2026, your words: "It should be its own section/card"): who runs it adds one
+  // right here, in the Library's own sheet, and it goes on this case too.
+  function caseDocsBox(c, can, redraw) {
+    var noun = c.kind === 'Grant' ? 'grant' : 'case';
+    if (!can && !c.docs.length && !c.docsHidden) return null;
+    var box = spotted(el('section', 'card case-docs'), 'case-docs');
+    box.appendChild(el('h2', null, 'Documents'));
+    if (!c.docs.length && !c.docsHidden && !(c.docsWaiting || []).length) box.appendChild(el('p', 'muted', 'None on this ' + noun + ' yet.'));
     var takeOff = function (t, b) {
       if (!confirm('Take this off the ' + noun + '?')) return;
       act(b, 'Taking off…', function () { return api('untagCase', { id: c.id, target: t }); }, 'Taken off.').then(redraw, function () {});
     };
-    c.dated.forEach(function (x) {
-      var wrap = el('div', 'on-row'), a = el('a', 'mrow');
-      if (x.kind === 'item') {
-        var b = BODIES[x.body];
-        a.href = itemHref({ date: x.date, body: x.body, key: x.key });
-        a.appendChild(el('span', 'tag ' + (b ? b.cls : ''), b ? b.abbr : x.body));
-        var t = el('span', 'mtext');
-        t.appendChild(el('strong', null, shortDay(x.date) + ' · Item ' + x.item + (x.caseId ? ' · ' + x.caseId : '')));
-        if (x.subject) t.appendChild(el('span', 'muted', x.subject));
-        if (x.outcome) t.appendChild(el('span', 'on-result ' + resultClass(x.outcome), x.outcome + (x.vote ? ' · ' + x.vote : '')));
-        a.appendChild(t);
-      } else {
-        a.href = '#/e/' + x.id;
-        a.appendChild(el('span', 'tag ' + EV.cls, EV.abbr));
-        var te = el('span', 'mtext');
-        te.appendChild(el('strong', null, x.title));
-        te.appendChild(el('span', 'muted', [shortDay(x.date), x.time ? clock(x.time) : '', x.place].filter(Boolean).join(' · ')));
-        a.appendChild(te);
-      }
-      wrap.appendChild(a);
-      if (can) {
-        var off = button('Take off', 'small link', function () { takeOff(x.target, off); });
-        if (x.auto) off.title = 'On this case by its docket number';
-        wrap.appendChild(off);
-      }
-      box.appendChild(wrap);
-    });
-    if (c.docs.length || c.docsHidden) box.appendChild(el('h3', 'docs-head', 'Documents'));
     c.docs.forEach(function (x) {
       var r = el('div', 'doc'), body = el('div', 'doc-body');
       r.appendChild(docThumb(x));
@@ -1406,6 +1383,44 @@
       p.appendChild(si);
       box.appendChild(p);
     }
+    return box;
+  }
+  // What's on the case, by date: agenda items (with their meetings and results) and events. Its documents have their own card.
+  function onCaseBox(c, can, redraw) {
+    var noun = c.kind === 'Grant' ? 'grant' : 'case', box = spotted(el('section', 'card on-case'), 'case-on');
+    box.appendChild(el('h2', null, 'On this ' + noun));
+    if (!c.dated.length) box.appendChild(el('p', 'muted', can ? 'Nothing yet. Use ' + addLabel() + ' in an agenda item\'s ⋯ or on an event\'s page.' : 'Nothing yet.'));
+    var takeOff = function (t, b) {
+      if (!confirm('Take this off the ' + noun + '?')) return;
+      act(b, 'Taking off…', function () { return api('untagCase', { id: c.id, target: t }); }, 'Taken off.').then(redraw, function () {});
+    };
+    c.dated.forEach(function (x) {
+      var wrap = el('div', 'on-row'), a = el('a', 'mrow');
+      if (x.kind === 'item') {
+        var b = BODIES[x.body];
+        a.href = itemHref({ date: x.date, body: x.body, key: x.key });
+        a.appendChild(el('span', 'tag ' + (b ? b.cls : ''), b ? b.abbr : x.body));
+        var t = el('span', 'mtext');
+        t.appendChild(el('strong', null, shortDay(x.date) + ' · Item ' + x.item + (x.caseId ? ' · ' + x.caseId : '')));
+        if (x.subject) t.appendChild(el('span', 'muted', x.subject));
+        if (x.outcome) t.appendChild(el('span', 'on-result ' + resultClass(x.outcome), x.outcome + (x.vote ? ' · ' + x.vote : '')));
+        a.appendChild(t);
+      } else {
+        a.href = '#/e/' + x.id;
+        a.appendChild(el('span', 'tag ' + EV.cls, EV.abbr));
+        var te = el('span', 'mtext');
+        te.appendChild(el('strong', null, x.title));
+        te.appendChild(el('span', 'muted', [shortDay(x.date), x.time ? clock(x.time) : '', x.place].filter(Boolean).join(' · ')));
+        a.appendChild(te);
+      }
+      wrap.appendChild(a);
+      if (can) {
+        var off = button('Take off', 'small link', function () { takeOff(x.target, off); });
+        if (x.auto) off.title = 'On this case by its docket number';
+        wrap.appendChild(off);
+      }
+      box.appendChild(wrap);
+    });
     return box;
   }
   // A Caseworker's view of who's subscribed (|Q1157): first name and last initial, zip code, and a count by zip code.

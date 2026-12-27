@@ -1214,10 +1214,10 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '22-doc-warn');
     await pg.click('#doc-cancel');
     // The case now: the item put on by hand, by date with the others, and the document.
-    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.on-case .doc');
+    await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.case-docs .doc');
     check('the case\'s page: newest first (|C1492): the event in January, the two Board items, then the Council item, and the document under Documents',
       (await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent).join('|'))) === 'Community meeting on Newtown|Thu, Dec 17 · Item 3 · BD-2026-070|Thu, Dec 17 · Item 4 · BD-2026-071|Tue, Dec 1 · Item 7 · RZ-2026-015' &&
-      /Public on this page: off/.test(await pg.textContent('.on-case .doc')), await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent)));
+      /Public on this page: off/.test(await pg.textContent('.case-docs .doc')), await pg.$$eval('.on-case .on-row strong', s => s.map(x => x.textContent)));
     check('the case\'s page: no page errors so far', errs.length === 0, errs);
     await ctx.close();
     // Signed out: the case on the home page, its page, the document kept for members, and Subscribe.
@@ -1234,7 +1234,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await shot(pg, '23-home-cases');
     await pg.click('[data-guide="cases"] .mrow'); await pg.waitForSelector('.on-case');
     check('…its page: no Change, no box to post, no Take off, no subscribers; the document is for members, with Sign in', !(await pg.$('#view .btn >> text=Change')) && !(await pg.$('[data-guide="case-post"]')) &&
-      !/Take off/.test(await pg.textContent('.on-case')) && !(await pg.$('.subscribers')) && /2 documents on this case for members\. Sign in to see them/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));   // the one added, and one from its Council item (|C1507)
+      !/Take off/.test(await pg.textContent('.on-case')) && !(await pg.$('.subscribers')) && /2 documents on this case for members\. Sign in to see them/.test(await pg.textContent('.case-docs')), await pg.textContent('.case-docs'));   // the one added, and one from its Council item (|C1507)
     const subMail = g.__mail.length;
     g.LOCAL.SEND_FROM = 'sender@example.org';
     check('Subscribe is folded to one button (|C1501), its form hidden', (await pg.textContent('.sub-open')) === 'Subscribe to updates on this case' && await pg.isHidden('.sub-form'), null);
@@ -1319,7 +1319,7 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.click('.follow-composer .btn.primary'); await pg.waitForSelector('.update .follow-up');
     check('Follow up: under its update, "Follow-up" with its time, and its words', /^Follow-up · /.test(await pg.textContent('.follow-up .when')) && /meets on it again on Jan 21/.test(await pg.textContent('.follow-up .formatted')) &&
       (await pg.$$('.updates > .update')).length === 1, await pg.textContent('.updates'));
-    check('…its documents: the one from its Council item, marked with it, a link (|C1507)', /From its agenda item, CC Tue, Dec 1 · Item 7/.test(await pg.textContent('.on-case')), await pg.textContent('.on-case'));
+    check('…its documents: the one from its Council item, marked with it, a link (|C1507)', /From its agenda item, CC Tue, Dec 1 · Item 7/.test(await pg.textContent('.case-docs')), await pg.textContent('.case-docs'));
     // The bar with the case's name, as the title card scrolls away (|C1501).
     check('the title bar is hidden at the top of the page', await pg.isHidden('#casebar'), null);
     await pg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await pg.waitForSelector('#casebar:not([hidden])');
@@ -1347,13 +1347,18 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForTimeout(120);
     check('…on a laptop\'s window too: scrolled quickly back to the top, no bar', await pg.isHidden('#casebar'), null);
     await pg.setViewportSize({ width: 390, height: 844 });
-    await pg.click('.on-case .doc .toggle');
-    await pg.waitForFunction(() => /Public on this page: on/.test(document.querySelector('.on-case .doc').textContent));
-    check('Public on this page: on', (await pg.getAttribute('.on-case .doc .toggle', 'aria-pressed')) === 'true', null);
+    await pg.click('.case-docs .doc .toggle');
+    await pg.waitForFunction(() => /Public on this page: on/.test(document.querySelector('.case-docs .doc').textContent));
+    check('Public on this page: on', (await pg.getAttribute('.case-docs .doc .toggle', 'aria-pressed')) === 'true', null);
     await shot(pg, '24-case-caseworker');
     // Dec 27, 2026: Add a document right on the case's page, in the Library's own sheet; it goes on this case too.
-    await pg.click('.on-case .btn >> text=Add a document');
+    await pg.waitForTimeout(2500);   // the last notice gone
+    if (process.env.SHOT) { const dc = await pg.$('.case-docs'); await dc.scrollIntoViewIfNeeded(); await pg.screenshot({ path: path.join(__dirname, 'shots', '24b-case-documents.png') }); }
+    await pg.click('.case-docs .btn >> text=Add a document');
     await pg.waitForSelector('#docsheet:not([hidden])');
+    const cardsOrder = await pg.$$eval('#view section.card', cs => cs.map(x => x.className));
+    check('the case\'s documents are a card of their own, Documents, right after On this case, with Add a document in it (your words, Dec 27)',
+      cardsOrder.indexOf('card case-docs') === cardsOrder.indexOf('card on-case') + 1 && (await pg.textContent('.case-docs h2')) === 'Documents' && !(await pg.$('.on-case .btn >> text=Add a document')), cardsOrder);
     check('Add a document on a case\'s page opens the Library\'s sheet, saying it goes on this case too, with its places',
       (await pg.textContent('#doc-head')) === 'Add a document' && /^It goes on .+ too\./.test(await pg.textContent('#doc-say')) && await pg.isVisible('#doc-file') && await pg.isChecked('#doc-library'),
       [await pg.textContent('#doc-say'), await pg.textContent('#doc-places')]);
@@ -1366,15 +1371,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForTimeout(300);
     const docLink = csheets()['Case links'].data.slice(linksBefore).find(r => /^doc:/.test(r[1]));
     check('…Share: the document goes on the case, its link kept in the Case links tab', !!docLink && docLink[0] === kid, csheets()['Case links'].data.slice(linksBefore));
-    await pg.waitForSelector('.on-case .docs-waiting, .on-case .doc >> text=The bodycam policy', { timeout: 8000 }).catch(() => {});
-    check('…and the case\'s page says it\'s on it: waiting for an admin, or listed if it needed none', /Waiting for an admin to approve: The bodycam policy/.test(await pg.textContent('.on-case')) ||
-      /The bodycam policy/.test(await pg.textContent('.on-case .doc-title >> nth=0').catch(() => '')), await pg.textContent('.on-case'));
+    await pg.waitForSelector('.case-docs .docs-waiting, .case-docs .doc >> text=The bodycam policy', { timeout: 8000 }).catch(() => {});
+    check('…and the case\'s page says it\'s on it: waiting for an admin, or listed if it needed none', /Waiting for an admin to approve: The bodycam policy/.test(await pg.textContent('.case-docs')) ||
+      /The bodycam policy/.test(await pg.textContent('.case-docs .doc-title >> nth=0').catch(() => '')), await pg.textContent('.case-docs'));
     check('a Caseworker\'s case page: no page errors', errs.length === 0, errs);
     await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
     await pg.goto(SITE + '#/c/' + kid); await pg.waitForSelector('.update');
     check('signed out now: the update, with no "Emailed"; the document shows, public', /121 Disposal withdrew/.test(await pg.textContent('.updates')) && !/Emailed/.test(await pg.textContent('.updates')) &&
-      !!(await pg.$('.on-case .doc a.doc-title')) && /Public on this page/.test(await pg.textContent('.on-case .doc')), await pg.textContent('.on-case'));
+      !!(await pg.$('.case-docs .doc a.doc-title')) && /Public on this page/.test(await pg.textContent('.case-docs .doc')), await pg.textContent('.case-docs'));
     await pg.goto(SITE + '#/s/stop/' + ctok); await pg.waitForSelector('#view h1');
     check('the Unsubscribe link: "You\'re unsubscribed", with the way back to subscribe again', (await pg.textContent('#view h1')) === 'You\'re unsubscribed' && /No more emails will come about Newtown waste facility\./.test(await pg.textContent('#view')) &&
       cbook.Subscribers.data.find(r => r[2] === 'pat@example.org')[6] === 'Unsubscribed', await pg.textContent('#view'));
