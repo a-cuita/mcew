@@ -1390,6 +1390,16 @@
       } else if (x.public && !state.token) body.appendChild(el('p', 'muted doc-meta', 'Public on this page'));
       box.appendChild(r);
     });
+    // Dec 27, 2026: who runs it adds a document right here, in the Library's own sheet, and it goes on this case too.
+    // One that's waiting for an admin's approval says so, to them only.
+    if ((c.docsWaiting || []).length) box.appendChild(el('p', 'muted docs-waiting', 'Waiting for an admin to approve: ' + c.docsWaiting.join(', ') + '. It shows here once approved.'));
+    if (can) {
+      var addDoc = el('div', 'row');
+      addDoc.appendChild(button('Add a document', 'small', function () {
+        openDocSheet({ mode: 'share', places: ['library'], caseId: c.id, caseTitle: c.title }, redraw);
+      }));
+      box.appendChild(addDoc);
+    }
     if (c.docsHidden) {
       var p = el('p', 'muted', c.docsHidden + ' document' + (c.docsHidden === 1 ? '' : 's') + ' on this ' + noun + ' for members. ');
       var si = button('Sign in to see ' + (c.docsHidden === 1 ? 'it' : 'them'), 'small link', function () { openSignIn(); });
@@ -2499,13 +2509,13 @@
   }
 
   // The sheet: share a document (mode share), change one (edit, an admin), or add a file put in Drive by hand (stray).
-  var ds = { mode: '', doc: null, stray: null, places: [], done: null };
+  var ds = { mode: '', doc: null, stray: null, places: [], done: null, caseId: '' };
   function openDocSheet(o, done) {
-    ds.mode = o.mode; ds.doc = o.doc || null; ds.stray = o.stray || null; ds.done = done || null;
+    ds.mode = o.mode; ds.doc = o.doc || null; ds.stray = o.stray || null; ds.done = done || null; ds.caseId = o.caseId || '';
     ds.places = (o.doc ? o.doc.places : o.places || []).slice();
     var share = o.mode === 'share', admin = !!(state.me && state.me.admin);   // the real role: an admin's own shows at once
     $('doc-head').textContent = share ? 'Add a document' : o.mode === 'stray' ? 'Add it from Drive' : 'The document';
-    $('doc-say').textContent = share ? (admin ? 'As an admin, yours shows at once.' : '') :   // a member's: the warning below says an admin reviews it (|Q1160)
+    $('doc-say').textContent = share ? (o.caseId ? 'It goes on ' + o.caseTitle + ' too. ' : '') + (admin ? 'As an admin, yours shows at once.' : '') :   // a member's: the warning below says an admin reviews it (|Q1160)
       o.mode === 'stray' ? o.stray.name + ' (' + sizeOf(o.stray.size) + '), from Waiting for approval in Drive. Adding it approves it.' :
       o.doc.name + ' · ' + sizeOf(o.doc.size) + ' · shared by ' + o.doc.by + (o.doc.state === 'Waiting' ? ' · waiting for approval' : '');
     $('doc-file-row').hidden = !share; $('doc-limit').hidden = !share; $('doc-file').value = '';
@@ -2581,8 +2591,12 @@
       if (!f) { $('doc-err').textContent = 'Choose a file first.'; return; }
       if (f.size > 20 * 1024 * 1024) { $('doc-err').textContent = 'That file is over 20 MB. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.'; return; }
       act($('doc-go'), 'Sharing…', function () {
-        return readFile(f).then(function (data) { return api('uploadDoc', { name: f.name, type: f.type, title: title, note: note, places: ds.places, data: data }); });
-      }).then(function (d) { docDone('')(); toast(d.doc.state === 'Approved' ? 'Shared.' : 'Shared. An admin will look at it before others see it.'); }, function (err) { $('doc-err').textContent = err.message; });
+        return readFile(f).then(function (data) { return api('uploadDoc', { name: f.name, type: f.type, title: title, note: note, places: ds.places, data: data, caseId: ds.caseId }); });
+      }).then(function (d) {
+        docDone('')();
+        toast(d.doc.state === 'Approved' ? (d.onCase ? 'Shared, and on this case.' : 'Shared.') :
+          d.onCase ? 'Shared. An admin will look at it first; it shows on this case once approved.' : 'Shared. An admin will look at it before others see it.');
+      }, function (err) { $('doc-err').textContent = err.message; });
       return;
     }
     if (ds.mode === 'stray') {

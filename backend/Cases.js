@@ -161,7 +161,8 @@ function case_(req) {
   var items = docket_(), tagged = taggedOf_(c, caseLinks_(), items), results = results_();
   var byKey = {}; items.forEach(function (it) { byKey[it.key] = it; });
   var evs = {}; events_().forEach(function (e) { evs[e.id] = e; });
-  var docs = {}; rows_(TAB.documents).forEach(function (d) { if (d.State === 'Approved') docs[String(d['Doc ID'])] = d; });
+  var docs = {}, waiting = {}; rows_(TAB.documents).forEach(function (d) { if (d.State === 'Approved') docs[String(d['Doc ID'])] = d; else if (d.State === 'Waiting') waiting[String(d['Doc ID'])] = d; });
+  var docsWaiting = [];   // on it, but not approved yet (Dec 27): told only to who runs it
   var names = names_(), dated = [], files = [], hidden = 0;
   Object.keys(tagged).forEach(function (t) {
     var on = tagged[t], k = t.indexOf(':') === -1 ? '' : t.slice(0, t.indexOf(':')), v = t.slice(k.length + 1);
@@ -172,6 +173,8 @@ function case_(req) {
     } else if (k === 'ev' && evs[v]) {
       var e = evs[v];
       dated.push({ target: t, kind: 'event', id: e.id, date: e.date, time: e.time, title: e.title, place: e.place });
+    } else if (k === 'doc' && !docs[v] && waiting[v]) {
+      if (can) docsWaiting.push(String(waiting[v].Title));
     } else if (k === 'doc' && docs[v]) {
       var d = docs[v];
       if (!me && !on.public) { hidden++; return; }
@@ -210,6 +213,7 @@ function case_(req) {
   });
   var out = { id: id, kind: kind, title: String(c.Title), summary: String(c.Summary || ''), dockets: docketsOf_(c.Dockets), state: String(c.State) === 'Closed' ? 'Closed' : 'Following',
     updates: ups, dated: dated, docs: files, docsHidden: hidden };
+  if (can) out.docsWaiting = docsWaiting;
   if (kind === GRANT_KIND) { out.deadline = deadlineOf_(c.Deadline); out.amount = String(c.Amount || ''); out.dates = datesOf_(c.Dates); }
   if (can) out.subscribers = subscribersOf_(id);
   out.share = shareLink_(id); out.shareAll = shareAll_();

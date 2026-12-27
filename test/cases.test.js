@@ -353,6 +353,26 @@ const pvc = JSON.parse(g.apiRun(JSON.stringify({ action: 'comment', token: kim, 
 em = mail.slice(m0c);
 check('a comment made in the preview: the email links to the preview, at the comment', pvc.ok && em.length === 1 && em[0].body.includes(PREVIEW + '&go=' + encodeURIComponent('c/' + gr + '/C')), em);
 
+// Dec 27, 2026: Add a document on a case's page. Who runs it shares one in the Library's way, and it goes on the case too;
+// like every member's it waits for an admin, told only to who runs it, and shows on the case once approved.
+const kimWas = acct('kim@example.org')[3]; acct('kim@example.org')[3] = 'Caseworker';
+api('assignCase', { token: A, id: k1, account: acct('kim@example.org')[0] });
+const kd = api('uploadDoc', { token: kim, places: ['library'], name: 'Bodycam policy.pdf', type: 'application/pdf', title: 'The bodycam policy', data: B64('%PDF policy'), caseId: k1 });
+const kdId = kd.ok && kd.data.doc.id;
+check('a Caseworker on the case adds a document from its page: shared, waiting, and on the case', kd.ok && kd.data.onCase === k1 && kd.data.doc.state === 'Waiting' &&
+  book.sheets['Case links'].data.some(r => r[0] === k1 && r[1] === 'doc:' + kdId && r[3] === '' && r[4] === acct('kim@example.org')[0]), kd.error || kd.data);
+const kv = api('case', { id: k1, token: kim }).data.case;
+check('…the case says it\'s waiting, to who runs it; it isn\'t listed yet', JSON.stringify(kv.docsWaiting) === '["The bodycam policy"]' && !kv.docs.some(x => x.id === kdId), [kv.docsWaiting, kv.docs.map(x => x.id)]);
+check('…and a member sees nothing of it', api('case', { id: k1, token: ana }).data.case.docsWaiting === undefined && !api('case', { id: k1, token: ana }).data.case.docs.some(x => x.id === kdId), null);
+api('placeDoc', { token: A, id: kdId, title: 'The bodycam policy', note: '', places: ['library'], approve: true });
+check('once an admin approves it, it\'s on the case\'s page, and in the Library', api('case', { id: k1, token: ana }).data.case.docs.some(x => x.id === kdId) &&
+  api('case', { id: k1, token: kim }).data.case.docsWaiting.length === 0 && api('docs', { token: ana, place: 'library' }).data.docs.some(x => x.id === kdId), null);
+check('a Caseworker not on the case can\'t add one to it', /Only the Caseworkers on this case/.test(api('uploadDoc', { token: sam, places: ['library'], name: 'x.pdf', data: B64('%PDF x'), caseId: k1 }).error || '') ||
+  /Only a Caseworker/.test(api('uploadDoc', { token: sam, places: ['library'], name: 'x.pdf', data: B64('%PDF x'), caseId: k1 }).error || ''), null);
+check('…nor someone without the role', /Only a Caseworker or an admin/.test(api('uploadDoc', { token: ana, places: ['library'], name: 'y.pdf', data: B64('%PDF y'), caseId: k1 }).error || ''), null);
+api('assignCase', { token: A, id: k1, account: acct('kim@example.org')[0], on: false });
+acct('kim@example.org')[3] = kimWas;
+
 // Share (|Q1178 (a), |Q1183 (a)): the link it hands out is the case's share page on the site, f/K…/, in the preview too (|Q1186 (a));
 // and only admins see Share until an admin shows it to everyone.
 check('Share\'s link: the case\'s share page on the site', api('case', { id: k1 }).data.case.share === 'https://example.org/mcew/f/' + k1 + '/', api('case', { id: k1 }).data.case.share);

@@ -1267,6 +1267,10 @@ function uploadDoc_(req) {
   var name = clean_(req.name, 200).replace(/[\\/]/g, '-'), title = clean_(req.title, LIMITS.titleMax) || name, note = clean_(req.note, LIMITS.noteMax);
   if (!name || !DOC_TYPES.test(name)) throw new Error('That kind of file can\'t be shared here: PDFs, Word, Excel, PowerPoint, text and pictures can.');
   var places = checkPlaces_(req.places);
+  // From a case's page (Dec 27, 2026): its document goes on that case too, for whoever runs it. Like every member's, it waits for
+  // an admin's approval, and shows on the case once approved.
+  var onCase = req.caseId ? caseRow_(req.caseId) : null;
+  if (onCase) runnerOf_(req, onCase);
   var data = String(req.data || '');
   if (!data) throw new Error('Choose a file first.');
   if (data.length > Math.ceil(LIMITS.docBytes / 3) * 4 + 8) throw new Error('That file is over 20 MB. For a larger file, email it, or a link to it, to helpabrotherout.319@gmail.com, and an admin will add it.');
@@ -1279,9 +1283,10 @@ function uploadDoc_(req) {
     var row = { 'Doc ID': 'D' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), Title: title, Note: note, Places: places.join('\n'), State: 'Waiting',
       'File ID': file.getId(), 'File name': name, Type: file.getMimeType(), Size: bytes.length, By: me['Account ID'], At: new Date(), 'Approved by': '', 'Approved at': '' };
     append_(TAB.documents, row);
+    if (onCase) append_(TAB.caseLinks, { 'Case ID': String(onCase['Case ID']), Target: 'doc:' + row['Doc ID'], Public: '', Removed: '', By: me['Account ID'], At: new Date() });
     if (admin) approveDoc_(docRow_(row['Doc ID']), me);
     else tellAdminsDoc_(me, row);
-    return { doc: docOut_(docRow_(row['Doc ID']), me, names_(), '') };
+    return { doc: docOut_(docRow_(row['Doc ID']), me, names_(), ''), onCase: onCase ? String(onCase['Case ID']) : '' };
   });
 }
 // Approved: into Shared, and its link opens for whoever has it (your answer 2 (a), Dec 9): only members see the link.

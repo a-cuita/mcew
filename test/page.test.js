@@ -1351,6 +1351,24 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     await pg.waitForFunction(() => /Public on this page: on/.test(document.querySelector('.on-case .doc').textContent));
     check('Public on this page: on', (await pg.getAttribute('.on-case .doc .toggle', 'aria-pressed')) === 'true', null);
     await shot(pg, '24-case-caseworker');
+    // Dec 27, 2026: Add a document right on the case's page, in the Library's own sheet; it goes on this case too.
+    await pg.click('.on-case .btn >> text=Add a document');
+    await pg.waitForSelector('#docsheet:not([hidden])');
+    check('Add a document on a case\'s page opens the Library\'s sheet, saying it goes on this case too, with its places',
+      (await pg.textContent('#doc-head')) === 'Add a document' && /^It goes on .+ too\./.test(await pg.textContent('#doc-say')) && await pg.isVisible('#doc-file') && await pg.isChecked('#doc-library'),
+      [await pg.textContent('#doc-say'), await pg.textContent('#doc-places')]);
+    const csheets = () => Object.values(g.__books).find(x => x.name === 'MCEW Public — community').sheets;
+    const linksBefore = csheets()['Case links'].data.length;
+    await pg.setInputFiles('#doc-file', { name: 'Bodycam policy.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a policy') });
+    await pg.fill('#doc-title', 'The bodycam policy');
+    await pg.click('#doc-go');
+    await pg.waitForSelector('#docsheet[hidden]', { state: 'attached', timeout: 8000 });
+    await pg.waitForTimeout(300);
+    const docLink = csheets()['Case links'].data.slice(linksBefore).find(r => /^doc:/.test(r[1]));
+    check('…Share: the document goes on the case, its link kept in the Case links tab', !!docLink && docLink[0] === kid, csheets()['Case links'].data.slice(linksBefore));
+    await pg.waitForSelector('.on-case .docs-waiting, .on-case .doc >> text=The bodycam policy', { timeout: 8000 }).catch(() => {});
+    check('…and the case\'s page says it\'s on it: waiting for an admin, or listed if it needed none', /Waiting for an admin to approve: The bodycam policy/.test(await pg.textContent('.on-case')) ||
+      /The bodycam policy/.test(await pg.textContent('.on-case .doc-title >> nth=0').catch(() => '')), await pg.textContent('.on-case'));
     check('a Caseworker\'s case page: no page errors', errs.length === 0, errs);
     await ctx.close();
     ({ pg, ctx, errs } = await open(b, true));
