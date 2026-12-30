@@ -1257,11 +1257,15 @@ const shot = async (pg, n) => { if (process.env.SHOT) { fs.mkdirSync(path.join(_
     check('Subscribe dims the screen with "Subscribing…", then says to look for an email from HABO\'s address (|C1497)', subVeil === 'Subscribing…' &&
       (await pg.textContent('.sub-done')) === 'Check your email: look for one from sender@example.org, and tap the link in it to confirm. Then you\'re subscribed.', subVeil);
     check('…and the message is in view, not off the screen (|C1497)', doneBox[0] >= 0 && doneBox[1] <= doneBox[2], doneBox);
+    check('…and under it, where to look if it isn\'t in the inbox (Dec 30, in chat)', (await pg.textContent('.sub-junk')) === 'Not in your inbox? Look in your junk or spam folder, and mark it Not spam so the updates reach you.', await pg.textContent('.subscribe'));
+    await shot(pg, 'subscribe-done');
     const cmail = g.__mail[g.__mail.length - 1], ctok = (cmail.body.match(/#\/s\/confirm\/([0-9a-f]{32})/) || [])[1];
     check('…and the confirming email went to that address, linking back to the site', g.__mail.length === subMail + 1 && cmail.to === 'pat@example.org' && !!ctok && cmail.body.indexOf(SITE + '#/s/confirm/' + ctok) !== -1, cmail.body);
     await pg.goto(SITE + '#/s/confirm/' + ctok); await pg.waitForSelector('#view h1');
     check('its link: "You\'re subscribed", with Go to the case', (await pg.textContent('#view h1')) === 'You\'re subscribed' && /news on Newtown waste facility/.test(await pg.textContent('#view')) &&
       (await pg.getAttribute('#view a.btn', 'href')) === '#/c/' + kid, await pg.textContent('#view'));
+    await pg.reload(); await pg.waitForFunction(() => (document.querySelector('#view h1') || {}).textContent === 'You\'re already subscribed');
+    check('its link tapped again: "You\'re already subscribed", and nothing changes (Dec 30, in chat)', /news on Newtown waste facility/.test(await pg.textContent('#view')), await pg.textContent('#view'));
     check('signed out: no page errors', errs.length === 0, errs);
     await ctx.close();
     // The Caseworker posts an update, emailed; then switches the document to public, and closes the case.

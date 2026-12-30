@@ -406,7 +406,9 @@ function subscribe_(req) {
     var asks = CacheService.getScriptCache(), k = 'sub-asks:' + id + ':' + email, n = Number(asks.get(k) || 0);
     if (n >= CASE_LIMITS.asksAnHour) throw new Error('That\'s ' + CASE_LIMITS.asksAnHour + ' tries in an hour for that email. Check your email, or try again later.');
     asks.put(k, String(n + 1), 3600);
-    var token = Utilities.getUuid().replace(/-/g, ''), title = String(c.Title);
+    // Still waiting to confirm: the same link again, so the first email's link works too (Dec 30, in chat). A new one only
+    // for someone new, or who unsubscribed: the link they used before stays used.
+    var token = mine && mine.State === 'Waiting' && /^[0-9a-f]{32}$/.test(String(mine.Token)) ? String(mine.Token) : Utilities.getUuid().replace(/-/g, ''), title = String(c.Title);
     if (mine && mine.State === 'Subscribed') {
       set_(TAB.subscribers, mine._row, 'First name', first); set_(TAB.subscribers, mine._row, 'Last name', last);
       set_(TAB.subscribers, mine._row, 'Zip code', zip ? "'" + zip : ''); set_(TAB.subscribers, mine._row, 'Asked', new Date());
@@ -427,15 +429,19 @@ function subscribe_(req) {
   });
 }
 // The confirm link (|Q1154): subscribed from now on. Its token comes as sub (token is a signed-in person's).
+// It does its work once (Dec 30, in chat): tapped again it changes nothing, and once they've unsubscribed it
+// doesn't subscribe them again; for that they subscribe again on the case's page.
 function confirmSub_(req) {
   return withLock_(function () {
     var s = subByToken_(req.sub);
     if (!s) throw new Error('That link isn\'t one MCEW knows. Subscribe again on the case\'s page.');
-    var c = caseRow_(s['Case ID']);
-    if (s.State !== 'Subscribed') {
+    var c = caseRow_(s['Case ID']), out = { id: String(c['Case ID']), kind: kindOf_(c), title: String(c.Title) };
+    if (s.State === 'Waiting') {
       set_(TAB.subscribers, s._row, 'State', 'Subscribed'); set_(TAB.subscribers, s._row, 'Confirmed', new Date()); set_(TAB.subscribers, s._row, 'Ended', '');
-    }
-    return { id: String(c['Case ID']), kind: kindOf_(c), title: String(c.Title), state: 'Subscribed' };
+      out.state = 'Subscribed';
+    } else if (s.State === 'Subscribed') { out.state = 'Subscribed'; out.already = true; }
+    else { out.state = 'Unsubscribed'; out.used = true; }
+    return out;
   });
 }
 // The Unsubscribe link in every email: one tap, and no more come.

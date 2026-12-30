@@ -115,8 +115,16 @@ check('…its link goes to the site, with the case\'s name and what we do with t
   /your email is for this case's updates and to contact you about it, only/.test(cm.body) && /only its first letter shows to the people running this case/.test(cm.body) && /your zip code, to map where interest in the case comes from/.test(cm.body), cm.body);
 check('…kept as Waiting, with its zip code as text, from the Site', pat()[6] === 'Waiting' && pat()[5] === "'36104" && pat()[8] === 'Site' && pat()[7] === tok, pat());
 check('not subscribed until confirmed: a Caseworker sees 0, and 1 waiting', api('case', { id: k1, token: sam }).data.case.subscribers.subscribed === 0 && api('case', { id: k1, token: sam }).data.case.subscribers.waiting === 1, null);
+// Dec 30, in chat: subscribing again while waiting sends the same link, so the first email's link still works.
+api('subscribe', { id: k1, email: 'pat@example.org', first: 'Pat', last: 'Lee', zip: '36104' });
+const cm2 = mail[mail.length - 1];
+check('subscribing again while waiting: a second email with the same link, so either email works', cm2.subject === 'Confirm: updates on Newtown waste facility' &&
+  cm2.body.indexOf('#/s/confirm/' + tok) !== -1 && pat()[7] === tok && pat()[6] === 'Waiting' && subs().filter(r => r[2] === 'pat@example.org').length === 1, [cm2.body, pat()]);
 const cf = api('confirmSub', { sub: tok });
-check('Confirm: subscribed, and the page learns the case', cf.ok && cf.data.title === 'Newtown waste facility' && cf.data.id === k1 && pat()[6] === 'Subscribed', cf);
+check('Confirm: subscribed, and the page learns the case', cf.ok && cf.data.title === 'Newtown waste facility' && cf.data.id === k1 && pat()[6] === 'Subscribed' && !cf.data.already, cf);
+const confirmedAt = pat()[10];
+const cf2 = api('confirmSub', { sub: tok });
+check('the confirm link tapped again: it says so, and changes nothing', cf2.ok && cf2.data.already === true && cf2.data.state === 'Subscribed' && pat()[10] === confirmedAt, cf2);
 check('a link that isn\'t one: refused', /isn't one MCEW knows/.test(api('confirmSub', { sub: 'f'.repeat(32) }).error) && /isn't one MCEW knows/.test(api('unsubscribe', { sub: 'nope' }).error), null);
 // In the preview, links go back to the preview.
 const pv = JSON.parse(g.apiRun(JSON.stringify({ action: 'subscribe', id: k1, email: 'bo@example.org', first: 'Bo', zip: '36108' })));
@@ -177,6 +185,8 @@ check('Remove: off the page, kept in the Sheet as Removed', api('removeUpdate', 
 check('a removed update can\'t be changed', /isn't on the page/.test(api('editUpdate', { token: sam, id: k1, update: upId, text: 'x' }).error), null);
 const un = api('unsubscribe', { sub: tok });
 check('Unsubscribe: one tap, and the page learns the case', un.ok && un.data.title === 'Newtown waste facility' && pat()[6] === 'Unsubscribed', un);
+const cf3 = api('confirmSub', { sub: tok });
+check('after unsubscribing, the old confirm link subscribes no one: it says it was used (Dec 30, in chat)', cf3.ok && cf3.data.used === true && cf3.data.state === 'Unsubscribed' && pat()[6] === 'Unsubscribed', cf3);
 // Gmail stops partway (its daily cap): the update says how many, and Send the rest sends the others.
 api('subscribe', { id: k1, email: 'di@example.org', first: 'Di' , zip: '36108' }); api('confirmSub', { sub: subs().find(r => r[2] === 'di@example.org')[7] });
 g.__clock(NOW + 3 * 3600e3);

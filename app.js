@@ -1086,6 +1086,8 @@
         inner.textContent = '';
         var done = el('p', 'sub-done', 'Check your email' + (d && d.from ? ': look for one from ' + d.from + ',' : ',') + ' and tap the link in it to confirm. Then you\'re subscribed.');
         inner.appendChild(done);
+        // Where it often lands (Dec 30, in chat).
+        inner.appendChild(el('p', 'sub-junk', 'Not in your inbox? Look in your junk or spam folder, and mark it Not spam so the updates reach you.'));
         var r = done.getBoundingClientRect(), head = document.querySelector('.top').offsetHeight + 60;
         if (r.top < head || r.bottom > innerHeight) window.scrollTo(0, window.scrollY + r.top - Math.max(head, (innerHeight - r.height) / 2));
       }, function (x) { err.textContent = x.message; });
@@ -1445,20 +1447,26 @@
     box.appendChild(el('p', 'hint', 'Their emails are in the community Sheet\'s Subscribers tab, for the admins.'));
     return box;
   }
-  // The confirm link and the Unsubscribe link from an email: one tap, then what it did.
+  // The confirm link and the Unsubscribe link from an email: one tap, then what it did. Asked once a load: the page can be
+  // drawn more than once as it opens, and a confirm link works once (Dec 30), so a second draw shows the first answer.
+  var subLinkAsked = {};
   function drawSubLink(kind, tok) {
     var v = $('view');
     v.textContent = '';
     var c = el('section', 'card');
     c.appendChild(el('p', 'muted', kind === 'confirm' ? 'Confirming…' : 'Unsubscribing…'));
     v.appendChild(c);
-    api(kind === 'confirm' ? 'confirmSub' : 'unsubscribe', { sub: tok }).then(function (d) {
+    var asked = subLinkAsked[kind + tok] = subLinkAsked[kind + tok] || api(kind === 'confirm' ? 'confirmSub' : 'unsubscribe', { sub: tok });
+    asked.then(function (d) {
       var grant = d.kind === 'Grant', noun = grant ? 'grant' : 'case';
       c.textContent = '';
       c.appendChild(el('span', 'tag ' + (grant ? GR.cls : CS.cls), grant ? GR.tag : CS.abbr));
-      c.appendChild(el('h1', null, kind === 'confirm' ? 'You\'re subscribed' : 'You\'re unsubscribed'));
-      c.appendChild(el('p', null, kind === 'confirm' ? 'You\'ll get an email each time there\'s news on ' + d.title + '.' : 'No more emails will come about ' + d.title + '.'));
-      var a = el('a', 'btn small', kind === 'confirm' ? 'Go to the ' + noun : 'Go to the ' + noun + ', to subscribe again'); a.href = '#/c/' + d.id;
+      // A confirm link works once (Dec 30, in chat): again, it says so; after unsubscribing, it subscribes no one.
+      var used = kind === 'confirm' && d.used, ok = kind === 'confirm' && !used;
+      c.appendChild(el('h1', null, used ? 'This link was used already' : ok ? (d.already ? 'You\'re already subscribed' : 'You\'re subscribed') : 'You\'re unsubscribed'));
+      c.appendChild(el('p', null, used ? 'You\'ve unsubscribed from ' + d.title + ' since. To get its updates again, subscribe on its page.'
+        : ok ? 'You\'ll get an email each time there\'s news on ' + d.title + '.' : 'No more emails will come about ' + d.title + '.'));
+      var a = el('a', 'btn small', ok ? 'Go to the ' + noun : 'Go to the ' + noun + ', to subscribe again'); a.href = '#/c/' + d.id;
       var row = el('div', 'row'); row.appendChild(a); c.appendChild(row);
     }, function (err) { failed(c, err); });
   }
