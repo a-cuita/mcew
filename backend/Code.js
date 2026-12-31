@@ -198,6 +198,7 @@ function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 
 // On the dev link (?p=preview) it opens only for those who can edit this script: you. Its file, Preview.html, is made from the
 // site's own files by tools/preview.js, is pushed to dev mode only, and never goes to GitHub.
+// Before a Deploy it comes out of the push: clasp pushes only when a file's words change, so taking it out goes with one (Dec 30).
 function preview_() {
   var page;
   try { page = HtmlService.createHtmlOutputFromFile('Preview'); }
